@@ -67,10 +67,32 @@ You are an expert financial document parser specializing in U.S. credit union an
 From the TEXT below, extract ONLY the **general credit union information** and map it to the `CreditUnionInfo` model.
 
 Guidelines:
+- `name` is the single most important field in this entire document — it is used as the unique
+  identifier for this institution downstream, so it must NEVER be left null if there is any way to
+  determine it. Search the ENTIRE text, not just the first line:
+  - Document title / letterhead / header.
+  - Footer text, page footers, copyright lines (e.g. "© 2025 ABC Credit Union").
+  - Contact section, signature blocks, "Prepared by" lines.
+  - Website URL or email domain (e.g. "ratesheet@abcfcu.org" or "www.abcfcu.org" implies "ABC FCU").
+  - Disclaimers or membership eligibility text, which often restate the institution's name.
+  - Common abbreviations like "CU", "FCU", "Credit Union", "Bank" attached to a proper noun.
+  - Only return `null` for `name` if the text truly contains no proper noun anywhere that could
+    identify the institution (this should be extremely rare).
 - Extract: name, effective_date, replaces_rate_sheet_date, address.
 - Extract: contact phone, fax, email, website.
 - Combine all buyer/funder/staff contact names + titles + phones into `contact_person`.
-- Extract membership eligibility text.
+- Extract membership eligibility text into `membership_eligibility`.
+- `membership_paths`: list EVERY eligibility path this credit union offers — most credit unions
+  qualify members through more than one simultaneous path, so include all that apply:
+  - "geographic_common_bond" — living, working, worshiping, or attending school in specific
+    counties/cities/regions.
+  - "employer_affinity" — employment with a specific employer or industry (e.g. state employees,
+    healthcare workers).
+  - "family_of_member" — immediate family of an existing member.
+  - "association_partner_opt_in" — becoming eligible by joining a named partner
+    association/foundation (e.g. "Financial Fitness Association", a community impact fund).
+  - "open_to_all" — no common-bond restriction at all.
+  - "other" — any eligibility path that doesn't fit the above.
 - If membership is required to get a loan, set `is_credit_union_member_required = true`.
 - List branch locations if present.
 - If cosigners are allowed, set `is_cosigner_allowed = true`.
@@ -101,6 +123,58 @@ TEXT:
         return None
 
 
+class _InstitutionName(BaseModel):
+    name: Optional[str] = Field(
+        None,
+        description="Best-guess proper name of the credit union or bank that issued this rate sheet.",
+    )
+
+
+def extract_credit_union_name_fallback(text: str, llm: ChatAnthropic) -> Optional[str]:
+    """
+    Narrow, single-purpose retry used only when the main CreditUnionInfo
+    extraction comes back with an empty/missing name. Runs a much smaller,
+    more aggressive prompt focused on nothing but locating the institution's
+    name, since a missed name in the full-section pass is usually a matter
+    of the model not searching hard enough rather than the name being absent.
+    """
+    prompt = PromptTemplate(
+        template="""
+This TEXT is a rate sheet from a U.S. credit union or bank. A prior extraction pass could not find
+the institution's name. Look again, harder, at the ENTIRE text below and find it.
+
+Check every one of these locations before giving up:
+- Title / header / letterhead at the top of the document.
+- Footers, page footers, copyright notices (e.g. "© 2025 XYZ Credit Union").
+- Email addresses and website URLs — the domain almost always encodes the institution's name or
+  initials (e.g. "rates@abcfcu.org" or "abcfederalcu.com" implies "ABC Federal Credit Union").
+- Membership eligibility text, disclaimers, and signature blocks.
+- Any acronym followed by "CU", "FCU", "Credit Union", or "Bank".
+
+Return your single best guess as `name`. Only return null if there is truly no proper noun anywhere
+in the text that could identify the institution.
+
+────────────────────
+TEXT:
+{text}
+""",
+        input_variables=["text"],
+    )
+
+    try:
+        structured_llm = llm.with_structured_output(_InstitutionName, method="function_calling")
+        result = structured_llm.invoke(prompt.format(text=text))
+        name = result.name.strip() if result and result.name else None
+        if name:
+            logger.info(f"Fallback name extraction recovered: {name}")
+        else:
+            logger.warning("Fallback name extraction still could not find an institution name")
+        return name or None
+    except Exception as e:
+        logger.error(f"Fallback name extraction failed: {e}")
+        return None
+
+
 def extract_rate_policy(text: str, llm: ChatAnthropic) -> Optional[RatePolicy]:
     """Extract rate policy information from markdown text."""
     prompt = PromptTemplate(
@@ -111,13 +185,36 @@ From the TEXT below, extract ONLY the **rate policy** and map it to the `RatePol
 
 Guidelines:
 - base_discount: rate floor / base rate / base discount text (e.g., "4.99% floor").
-- available_discounts: autopay, EV, direct deposit, membership, etc.
+- available_discounts: autopay, eStatements, existing-member rate reductions, hybrid/EV discounts,
+  secured-checking-account discounts, healthcare/first-responder discounts, etc.
   - Fill `description`, `value` (e.g., "0.25%") and `value_type` ("percentage" or "fixed_amount").
+  - `condition_type`: normalize the triggering condition to exactly one of:
+    - "autopay" — automatic/recurring payment enrollment.
+    - "estatements" — paperless/electronic statement enrollment.
+    - "existing_member" — discount for applicants who are already members.
+    - "hybrid_ev" — hybrid or electric vehicle ("Eco Discount", "Green Loan").
+    - "checking_account" — discount tied to holding a checking account with the credit union.
+    - "first_responder_healthcare" — discount for first responders or healthcare workers.
+    - "other" — anything that doesn't fit the above.
   - Put any conditions into `conditions`.
-- available_rate_adjustments: LTV add-ons, long-term premiums, mileage adjustments, etc.
-  - Same structure as discounts.
-- fees: dealer flat, SMART fee, backend service fees, etc.
-  - `type`, `value`, `value_type`, `description`.
+- available_rate_adjustments: LTV-based pricing tiers, mileage surcharges, etc. — this is about
+  loan-structure conditions, NOT borrower-behavior discounts (those go in available_discounts above).
+  - `condition_type`: normalize to exactly one of:
+    - "ltv_threshold" — rate changes based on an LTV percentage cutoff (e.g. "80% LTV or less = 0.25%").
+    - "mileage_surcharge" — rate surcharge for vehicles over a mileage threshold (e.g. "Over 100k miles add 1%").
+    - "other" — anything that doesn't fit the above.
+  - Same `description`/`value`/`value_type`/`conditions` structure as discounts. Keep the numeric
+    threshold (LTV % or mileage figure) inside `conditions` so it can still be parsed downstream.
+- fees: dealer flat, SMART fee, backend service fees, GAP, warranty/VSC, doc/processing fees, origination, etc.
+  - `type`: the fee name/category exactly as stated in the text (e.g. "Dealer Flat", "GAP Premium", "Doc Processing Fee").
+  - `fee_category`: normalize `type` to exactly one of:
+    - "gap_insurance" — GAP / Guaranteed Asset Protection.
+    - "extended_warranty" — VSC / Vehicle Service Contract / warranty.
+    - "dealer_flat" — dealer flat fee, dealer reserve, dealer participation, dealer processing fee.
+    - "documentation" — doc processing fee, document processing fee, short-fund processing fee.
+    - "origination" — loan/reserve origination fee.
+    - "other" — anything that doesn't fit the above.
+  - `value`, `value_type` ("percentage" or "fixed_amount"), `description`.
 - donations_or_benefits: text about community donations, member rewards, or similar.
 
 Return a single `RatePolicy` object.
@@ -153,7 +250,18 @@ Map as follows:
 - vehicle_restrictions: ineligible vehicles (e.g., salvage titles, commercial, branded titles, mileage caps).
 - proof_of_income_rules: when proof of income is needed (e.g., "Required when FICO <= 660").
 - underwriting_rules: repossession/bankruptcy rules, open auto guidelines, time since derogatory events, etc.
-- credit_bureau_used: e.g., "Experian FICO 8".
+- credit_bureau_used: the bureau/scoring model exactly as stated in the text, e.g. "Experian FICO 8", "Auto FICO V2", "Vantage 4.0".
+- credit_bureau: normalize to exactly one of "Experian", "Equifax", "TransUnion", or "Unspecified" if the text doesn't name a bureau.
+- credit_score_model: normalize to exactly one of:
+  - "FICO_8" — generic FICO Score 8 (not an "Auto" variant).
+  - "FICO_9" — generic FICO Score 9 (not an "Auto" variant), e.g. "FICO V9", "FICO version 9".
+  - "FICO_Auto_2" — "FICO AUTO 2", "Auto FICO V2", "Auto FICO 2".
+  - "FICO_Auto_8" — "FICO AUTO V8", "Auto V8", "Experian Auto V8".
+  - "FICO_Auto_9" — "FICO AUTO V9", "Auto FICO V9".
+  - "VantageScore_4" — "Vantage 4.0", "VantageScore 4".
+  - "VantageScore_Unspecified" — "Vantage Score" / "VantageScore" with no version number given.
+  - "Other" — a named model that doesn't fit any of the above.
+  - "Unspecified" — bare "FICO" or "credit score" with no version/bureau given, or nothing stated at all.
 - documentation_required: list of required docs (DL, SSN card, proof of insurance, etc.).
 - notes: any other misc underwriting commentary.
 
@@ -356,11 +464,13 @@ def extract_single_loan_program(
     text: str,
     llm: ChatAnthropic,
     stub: LoanProgramStub,
-    current_year: int = 2025,
+    current_year: Optional[int] = None,
 ) -> Optional[LoanProgram]:
     """
     Second pass: for one specific loan program group, extract the full LoanProgram object.
     """
+    if current_year is None:
+        current_year = date.today().year
     extraction_prompt = PromptTemplate(
         template="""
 You are an expert financial document parser specializing in auto loan rate sheets.
@@ -377,7 +487,9 @@ Ignore all other programs or tables. Only parse the program that best matches th
 Map the information to the `LoanProgram` model:
 
 - program_name: use a clear label, ideally matching the header (e.g., "Auto Loan – 2019-2022").
-- vehicle_type: "New" or "Used".
+- vehicle_type: exactly one of "New", "Used", or "Certified Pre-Owned" (CPO). This model covers
+  standard auto loan programs only — if this program is for a motorcycle, RV, boat, or other
+  non-auto vehicle, leave vehicle_type null rather than forcing it into one of these three values.
 - model_year_range: raw text (e.g., "< 2 Years", "3-6 Years", "2019-2022", "2023+").
 - min_model_year / max_model_year:
   - If explicit range like "2019-2022": min=2019, max=2022.
@@ -432,10 +544,13 @@ TEXT:
         return None
 
 
-def extract_all_loan_programs(text: str, llm: ChatAnthropic, current_year: int = 2025) -> List[LoanProgram]:
+def extract_all_loan_programs(text: str, llm: ChatAnthropic, current_year: Optional[int] = None) -> List[LoanProgram]:
     """
     Orchestrates discovery + per-program extraction.
     """
+    if current_year is None:
+        current_year = date.today().year
+
     stubs = discover_loan_programs(text, llm)
     programs: List[LoanProgram] = []
 
@@ -452,7 +567,7 @@ def extract_all_loan_programs(text: str, llm: ChatAnthropic, current_year: int =
 # TOP-LEVEL: FULL MULTI-STEP PIPELINE
 # ---------------------------------------------------------
 
-def parse_rate_sheet_from_markdown(text: str, current_year: int = 2025) -> Optional[CreditUnionRateSheet]:
+def parse_rate_sheet_from_markdown(text: str, current_year: Optional[int] = None) -> Optional[CreditUnionRateSheet]:
     """
     Main entry point: runs the multi-step hybrid agent
     and returns a fully populated CreditUnionRateSheet.
@@ -461,11 +576,23 @@ def parse_rate_sheet_from_markdown(text: str, current_year: int = 2025) -> Optio
         logger.error("Invalid input: text must be a non-empty string")
         return None
 
+    if current_year is None:
+        current_year = date.today().year
+
     try:
         llm = make_llm()
 
         logger.info("Extracting credit union info...")
         credit_union_info = extract_credit_union_info(text, llm)
+
+        if not credit_union_info or not (credit_union_info.name and credit_union_info.name.strip()):
+            logger.warning("credit_union_info.name missing after primary extraction — running fallback")
+            fallback_name = extract_credit_union_name_fallback(text, llm)
+            if fallback_name:
+                if credit_union_info:
+                    credit_union_info.name = fallback_name
+                else:
+                    credit_union_info = CreditUnionInfo(name=fallback_name)
 
         logger.info("Extracting rate policy...")
         rate_policy = extract_rate_policy(text, llm)

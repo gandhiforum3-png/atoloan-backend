@@ -73,9 +73,11 @@ async def get_bank_info(conn: AsyncConnection, bank_id: int) -> dict | None:
             },
             "contact_person": row_dict.get("contact_person"),
             "membership_eligibility": row_dict.get("membership_eligibility"),
+            "membership_paths": row_dict.get("membership_paths"),
             "branch_locations": row_dict.get("branch_locations"),
             "notes": row_dict.get("notes"),
             "maximum_debt_to_income_ratio": row_dict.get("maximum_debt_to_income_ratio"),
+            "maximum_debt_to_income_ratio_value": row_dict.get("maximum_debt_to_income_ratio_value"),
             "is_cosigner_allowed": row_dict.get("is_cosigner_allowed"),
             "is_cosigner_same_address_required": row_dict.get("is_cosigner_same_address_required"),
             "cosigner_requirement_guidelines": row_dict.get("cosigner_requirement_guidelines"),
@@ -90,6 +92,8 @@ async def get_bank_info(conn: AsyncConnection, bank_id: int) -> dict | None:
             "proof_of_income_rules": None,
             "underwriting_rules": None,
             "credit_bureau_used": None,
+            "credit_bureau": row_dict.get("credit_bureau"),
+            "credit_score_model": row_dict.get("credit_score_model"),
             "documentation_required": None,
             "notes": row_dict.get("notes")
         },
@@ -180,10 +184,14 @@ async def get_rate_policy(conn: AsyncConnection, bank_id: int) -> dict:
         }
 
         if row_dict.get("item_type") == "discount":
+            item["condition_type"] = row_dict.get("condition_type")
             discounts.append(item)
         elif row_dict.get("item_type") == "adjustment":
+            item["condition_type"] = row_dict.get("condition_type")
+            item["threshold_value"] = row_dict.get("threshold_value")
             adjustments.append(item)
         elif row_dict.get("item_type") == "fee":
+            item["fee_category"] = row_dict.get("fee_category")
             fees.append(item)
 
     return {
@@ -233,6 +241,7 @@ async def get_loan_programs(conn: AsyncConnection, bank_id: int) -> list[dict]:
                 "min_model_year": None,
                 "max_model_year": None,
                 "mileage_limit": None,
+                "mileage_limit_value": None,
                 "ltv_details": {},
                 "loan_tiers": {}
             }
@@ -246,9 +255,12 @@ async def get_loan_programs(conn: AsyncConnection, bank_id: int) -> list[dict]:
             program["min_model_year"] = row_dict.get("min_model_year")
             program["max_model_year"] = row_dict.get("max_model_year")
             program["mileage_limit"] = row_dict.get("mileage_limit")
+            program["mileage_limit_value"] = row_dict.get("mileage_limit_value")
             program["ltv_details"] = {
                 "base_ltv": row_dict.get("base_ltv"),
+                "base_ltv_value": row_dict.get("base_ltv_value"),
                 "max_ltv": row_dict.get("max_ltv"),
+                "max_ltv_value": row_dict.get("max_ltv_value"),
                 "notes": row_dict.get("ltv_notes")
             }
 
@@ -260,6 +272,7 @@ async def get_loan_programs(conn: AsyncConnection, bank_id: int) -> list[dict]:
                     "credit_score_range": row_dict.get("credit_score_range"),
                     "min_credit_score": row_dict.get("min_credit_score"),
                     "max_credit_score": row_dict.get("max_credit_score"),
+                    "tier_rank": row_dict.get("tier_rank"),
                     "term_options": []
                 }
 
@@ -272,6 +285,7 @@ async def get_loan_programs(conn: AsyncConnection, bank_id: int) -> list[dict]:
                     "credit_score_range": row_dict.get("credit_score_range"),
                     "min_credit_score": row_dict.get("min_credit_score"),
                     "max_credit_score": row_dict.get("max_credit_score"),
+                    "tier_rank": row_dict.get("tier_rank"),
                     "term_options": []
                 }
 
@@ -280,6 +294,7 @@ async def get_loan_programs(conn: AsyncConnection, bank_id: int) -> list[dict]:
                 "min_loan_amount": row_dict.get("min_loan_amount"),
                 "max_loan_amount": row_dict.get("max_loan_amount"),
                 "rate": row_dict.get("rate"),
+                "rate_value": row_dict.get("rate_value"),
                 "conditions": row_dict.get("term_conditions")
             })
 

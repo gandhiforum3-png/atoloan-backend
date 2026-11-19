@@ -60,10 +60,12 @@ async def upsert_bank_info(conn: AsyncConnection, rate_sheet_data: dict) -> int:
         INSERT INTO bank_info (
             name, effective_date, replaces_rate_sheet_date, address,
             contact_phone, contact_fax, contact_email, contact_website,
-            contact_person, membership_eligibility, branch_locations, notes,
-            maximum_debt_to_income_ratio, is_cosigner_allowed, is_cosigner_same_address_required,
+            contact_person, membership_eligibility, membership_paths, branch_locations, notes,
+            maximum_debt_to_income_ratio, maximum_debt_to_income_ratio_value,
+            is_cosigner_allowed, is_cosigner_same_address_required,
             cosigner_requirement_guidelines, accept_out_region_loans, out_region_list,
             is_credit_union_member_required,
+            credit_bureau, credit_score_model,
             ftd_is_participant, ftd_guidelines, ftd_description, ftd_max_amount,
             ftd_max_term, ftd_ltv, ftd_fico_pricing, ftd_requirements,
             subprime_description, subprime_fico_limit, subprime_max_amount, subprime_max_term,
@@ -79,10 +81,12 @@ async def upsert_bank_info(conn: AsyncConnection, rate_sheet_data: dict) -> int:
         VALUES (
             :name, :effective_date, :replaces_rate_sheet_date, :address,
             :contact_phone, :contact_fax, :contact_email, :contact_website,
-            :contact_person, :membership_eligibility, :branch_locations, :notes,
-            :maximum_debt_to_income_ratio, :is_cosigner_allowed, :is_cosigner_same_address_required,
+            :contact_person, :membership_eligibility, :membership_paths, :branch_locations, :notes,
+            :maximum_debt_to_income_ratio, :maximum_debt_to_income_ratio_value,
+            :is_cosigner_allowed, :is_cosigner_same_address_required,
             :cosigner_requirement_guidelines, :accept_out_region_loans, :out_region_list,
             :is_credit_union_member_required,
+            :credit_bureau, :credit_score_model,
             :ftd_is_participant, :ftd_guidelines, :ftd_description, :ftd_max_amount,
             :ftd_max_term, :ftd_ltv, :ftd_fico_pricing, :ftd_requirements,
             :subprime_description, :subprime_fico_limit, :subprime_max_amount, :subprime_max_term,
@@ -105,15 +109,19 @@ async def upsert_bank_info(conn: AsyncConnection, rate_sheet_data: dict) -> int:
             contact_website = EXCLUDED.contact_website,
             contact_person = EXCLUDED.contact_person,
             membership_eligibility = EXCLUDED.membership_eligibility,
+            membership_paths = EXCLUDED.membership_paths,
             branch_locations = EXCLUDED.branch_locations,
             notes = EXCLUDED.notes,
             maximum_debt_to_income_ratio = EXCLUDED.maximum_debt_to_income_ratio,
+            maximum_debt_to_income_ratio_value = EXCLUDED.maximum_debt_to_income_ratio_value,
             is_cosigner_allowed = EXCLUDED.is_cosigner_allowed,
             is_cosigner_same_address_required = EXCLUDED.is_cosigner_same_address_required,
             cosigner_requirement_guidelines = EXCLUDED.cosigner_requirement_guidelines,
             accept_out_region_loans = EXCLUDED.accept_out_region_loans,
             out_region_list = EXCLUDED.out_region_list,
             is_credit_union_member_required = EXCLUDED.is_credit_union_member_required,
+            credit_bureau = EXCLUDED.credit_bureau,
+            credit_score_model = EXCLUDED.credit_score_model,
             ftd_is_participant = EXCLUDED.ftd_is_participant,
             ftd_guidelines = EXCLUDED.ftd_guidelines,
             ftd_description = EXCLUDED.ftd_description,
@@ -163,15 +171,19 @@ async def upsert_bank_info(conn: AsyncConnection, rate_sheet_data: dict) -> int:
         "contact_website": contact.get("website"),
         "contact_person": credit_union_info.get("contact_person"),
         "membership_eligibility": credit_union_info.get("membership_eligibility"),
+        "membership_paths": credit_union_info.get("membership_paths"),
         "branch_locations": credit_union_info.get("branch_locations"),
         "notes": credit_union_info.get("notes"),
         "maximum_debt_to_income_ratio": credit_union_info.get("maximum_debt_to_income_ratio"),
+        "maximum_debt_to_income_ratio_value": credit_union_info.get("maximum_debt_to_income_ratio_value"),
         "is_cosigner_allowed": credit_union_info.get("is_cosigner_allowed"),
         "is_cosigner_same_address_required": credit_union_info.get("is_cosigner_same_address_required"),
         "cosigner_requirement_guidelines": credit_union_info.get("cosigner_requirement_guidelines"),
         "accept_out_region_loans": credit_union_info.get("accept_out_region_loans"),
         "out_region_list": credit_union_info.get("out_region_list"),
         "is_credit_union_member_required": credit_union_info.get("is_credit_union_member_required"),
+        "credit_bureau": guidelines.get("credit_bureau"),
+        "credit_score_model": guidelines.get("credit_score_model"),
         "ftd_is_participant": ftb.get("is_first_time_buyer_participant"),
         "ftd_guidelines": ftb.get("first_time_buyer_guideline"),
         "ftd_description": ftb.get("description"),
@@ -229,14 +241,19 @@ async def upsert_rate_policy_items(conn: AsyncConnection, bank_id: int, rate_she
 
     query = text("""
         INSERT INTO rate_policy_items (
-            bank_id, item_type, description, value, value_type, conditions, updated_at
+            bank_id, item_type, description, value, value_type, fee_category,
+            condition_type, threshold_value, conditions, updated_at
         )
         VALUES (
-            :bank_id, :item_type, :description, :value, :value_type, :conditions, NOW()
+            :bank_id, :item_type, :description, :value, :value_type, :fee_category,
+            :condition_type, :threshold_value, :conditions, NOW()
         )
         ON CONFLICT (bank_id, item_type, description) DO UPDATE SET
             value = EXCLUDED.value,
             value_type = EXCLUDED.value_type,
+            fee_category = EXCLUDED.fee_category,
+            condition_type = EXCLUDED.condition_type,
+            threshold_value = EXCLUDED.threshold_value,
             conditions = EXCLUDED.conditions,
             updated_at = NOW()
     """)
@@ -249,6 +266,9 @@ async def upsert_rate_policy_items(conn: AsyncConnection, bank_id: int, rate_she
             "description": discount.get("description"),
             "value": discount.get("value"),
             "value_type": discount.get("value_type"),
+            "fee_category": None,
+            "condition_type": discount.get("condition_type"),
+            "threshold_value": None,
             "conditions": discount.get("conditions")
         })
         count += 1
@@ -261,6 +281,9 @@ async def upsert_rate_policy_items(conn: AsyncConnection, bank_id: int, rate_she
             "description": adjustment.get("description"),
             "value": adjustment.get("value"),
             "value_type": adjustment.get("value_type"),
+            "fee_category": None,
+            "condition_type": adjustment.get("condition_type"),
+            "threshold_value": adjustment.get("threshold_value"),
             "conditions": adjustment.get("conditions")
         })
         count += 1
@@ -273,6 +296,9 @@ async def upsert_rate_policy_items(conn: AsyncConnection, bank_id: int, rate_she
             "description": fee.get("description") or fee.get("type") or "Unspecified",
             "value": fee.get("value"),
             "value_type": fee.get("value_type"),
+            "fee_category": fee.get("fee_category"),
+            "condition_type": None,
+            "threshold_value": None,
             "conditions": fee.get("description")
         })
         count += 1
@@ -338,13 +364,13 @@ async def upsert_program(conn: AsyncConnection, bank_id: int, program: dict) -> 
     query = text("""
         INSERT INTO loan_program_items (
             bank_id, item_type, program_name, vehicle_type, model_year_range,
-            min_model_year, max_model_year, mileage_limit,
-            base_ltv, max_ltv, ltv_notes, updated_at
+            min_model_year, max_model_year, mileage_limit, mileage_limit_value,
+            base_ltv, base_ltv_value, max_ltv, max_ltv_value, ltv_notes, updated_at
         )
         VALUES (
             :bank_id, 'program', :program_name, :vehicle_type, :model_year_range,
-            :min_model_year, :max_model_year, :mileage_limit,
-            :base_ltv, :max_ltv, :ltv_notes, NOW()
+            :min_model_year, :max_model_year, :mileage_limit, :mileage_limit_value,
+            :base_ltv, :base_ltv_value, :max_ltv, :max_ltv_value, :ltv_notes, NOW()
         )
         RETURNING loan_program_id
     """)
@@ -357,8 +383,11 @@ async def upsert_program(conn: AsyncConnection, bank_id: int, program: dict) -> 
         "min_model_year": program.get("min_model_year"),
         "max_model_year": program.get("max_model_year"),
         "mileage_limit": program.get("mileage_limit"),
+        "mileage_limit_value": program.get("mileage_limit_value"),
         "base_ltv": ltv_details.get("base_ltv"),
+        "base_ltv_value": ltv_details.get("base_ltv_value"),
         "max_ltv": ltv_details.get("max_ltv"),
+        "max_ltv_value": ltv_details.get("max_ltv_value"),
         "ltv_notes": ltv_details.get("notes")
     })
 
@@ -385,15 +414,17 @@ async def upsert_tier(conn: AsyncConnection, bank_id: int, parent_id: int, progr
     query = text("""
         INSERT INTO loan_program_items (
             bank_id, item_type, parent_id, program_name, tier_name,
-            vehicle_type, model_year_range, min_model_year, max_model_year, mileage_limit,
-            base_ltv, max_ltv, ltv_notes,
-            credit_score_range, min_credit_score, max_credit_score, updated_at
+            vehicle_type, model_year_range, min_model_year, max_model_year,
+            mileage_limit, mileage_limit_value,
+            base_ltv, base_ltv_value, max_ltv, max_ltv_value, ltv_notes,
+            credit_score_range, min_credit_score, max_credit_score, tier_rank, updated_at
         )
         VALUES (
             :bank_id, 'tier', :parent_id, :program_name, :tier_name,
-            :vehicle_type, :model_year_range, :min_model_year, :max_model_year, :mileage_limit,
-            :base_ltv, :max_ltv, :ltv_notes,
-            :credit_score_range, :min_credit_score, :max_credit_score, NOW()
+            :vehicle_type, :model_year_range, :min_model_year, :max_model_year,
+            :mileage_limit, :mileage_limit_value,
+            :base_ltv, :base_ltv_value, :max_ltv, :max_ltv_value, :ltv_notes,
+            :credit_score_range, :min_credit_score, :max_credit_score, :tier_rank, NOW()
         )
         RETURNING loan_program_id
     """)
@@ -409,13 +440,17 @@ async def upsert_tier(conn: AsyncConnection, bank_id: int, parent_id: int, progr
         "min_model_year": program.get("min_model_year"),
         "max_model_year": program.get("max_model_year"),
         "mileage_limit": program.get("mileage_limit"),
+        "mileage_limit_value": program.get("mileage_limit_value"),
         "base_ltv": ltv_details.get("base_ltv"),
+        "base_ltv_value": ltv_details.get("base_ltv_value"),
         "max_ltv": ltv_details.get("max_ltv"),
+        "max_ltv_value": ltv_details.get("max_ltv_value"),
         "ltv_notes": ltv_details.get("notes"),
         # Tier-specific details
         "credit_score_range": tier.get("credit_score_range"),
         "min_credit_score": tier.get("min_credit_score"),
-        "max_credit_score": tier.get("max_credit_score")
+        "max_credit_score": tier.get("max_credit_score"),
+        "tier_rank": tier.get("tier_rank")
     })
 
     row = result.fetchone()
@@ -439,17 +474,19 @@ async def upsert_term(conn: AsyncConnection, bank_id: int, parent_id: int, progr
     query = text("""
         INSERT INTO loan_program_items (
             bank_id, item_type, parent_id, program_name, tier_name, term_in_months,
-            vehicle_type, model_year_range, min_model_year, max_model_year, mileage_limit,
-            base_ltv, max_ltv, ltv_notes,
-            credit_score_range, min_credit_score, max_credit_score,
-            min_loan_amount, max_loan_amount, rate, term_conditions, updated_at
+            vehicle_type, model_year_range, min_model_year, max_model_year,
+            mileage_limit, mileage_limit_value,
+            base_ltv, base_ltv_value, max_ltv, max_ltv_value, ltv_notes,
+            credit_score_range, min_credit_score, max_credit_score, tier_rank,
+            min_loan_amount, max_loan_amount, rate, rate_value, term_conditions, updated_at
         )
         VALUES (
             :bank_id, 'term', :parent_id, :program_name, :tier_name, :term_in_months,
-            :vehicle_type, :model_year_range, :min_model_year, :max_model_year, :mileage_limit,
-            :base_ltv, :max_ltv, :ltv_notes,
-            :credit_score_range, :min_credit_score, :max_credit_score,
-            :min_loan_amount, :max_loan_amount, :rate, :term_conditions, NOW()
+            :vehicle_type, :model_year_range, :min_model_year, :max_model_year,
+            :mileage_limit, :mileage_limit_value,
+            :base_ltv, :base_ltv_value, :max_ltv, :max_ltv_value, :ltv_notes,
+            :credit_score_range, :min_credit_score, :max_credit_score, :tier_rank,
+            :min_loan_amount, :max_loan_amount, :rate, :rate_value, :term_conditions, NOW()
         )
     """)
 
@@ -465,16 +502,21 @@ async def upsert_term(conn: AsyncConnection, bank_id: int, parent_id: int, progr
         "min_model_year": program.get("min_model_year"),
         "max_model_year": program.get("max_model_year"),
         "mileage_limit": program.get("mileage_limit"),
+        "mileage_limit_value": program.get("mileage_limit_value"),
         "base_ltv": ltv_details.get("base_ltv"),
+        "base_ltv_value": ltv_details.get("base_ltv_value"),
         "max_ltv": ltv_details.get("max_ltv"),
+        "max_ltv_value": ltv_details.get("max_ltv_value"),
         "ltv_notes": ltv_details.get("notes"),
         # Parent tier details
         "credit_score_range": tier.get("credit_score_range"),
         "min_credit_score": tier.get("min_credit_score"),
         "max_credit_score": tier.get("max_credit_score"),
+        "tier_rank": tier.get("tier_rank"),
         # Term-specific details
         "min_loan_amount": term.get("min_loan_amount"),
         "max_loan_amount": term.get("max_loan_amount"),
         "rate": term.get("rate"),
+        "rate_value": term.get("rate_value"),
         "term_conditions": term.get("conditions")
     })

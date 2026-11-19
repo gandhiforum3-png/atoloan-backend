@@ -13,6 +13,7 @@ class PrequalResult:
     iframe_url: Optional[str] = None
     token: Optional[str] = None
     transid: Optional[str] = None
+    monthly_debt: Optional[float] = None
 
     def to_dict(self) -> dict:
         return asdict(self)

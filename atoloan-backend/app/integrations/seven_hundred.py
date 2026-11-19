@@ -199,6 +199,25 @@ class SevenHundredCreditClient:
             if score_range is not None:
                 result.score_range = score_range.text or None
 
+        # Sum existing monthly debt obligations (revolving + mortgage +
+        # installment) for debt-to-income matching. Absent for no-hit/error
+        # results, in which case monthly_debt stays None.
+        summary_700 = root.find(".//_700Credit_Summary")
+        if summary_700 is not None:
+            monthly_debt_total = 0.0
+            found_any = False
+            for category in ("Revolving", "Mortgage", "Installment"):
+                pay_el = summary_700.find(f"{category}/Total_Monthly_Pay")
+                if pay_el is not None and pay_el.text:
+                    cleaned = pay_el.text.replace("$", "").replace(",", "").strip()
+                    try:
+                        monthly_debt_total += float(cleaned)
+                        found_any = True
+                    except ValueError:
+                        logger.warning("Could not parse %s Total_Monthly_Pay: %s", category, pay_el.text)
+            if found_any:
+                result.monthly_debt = monthly_debt_total
+
         custom_report = root.find(".//custom_report")
         if custom_report is not None and custom_report.text:
             text = custom_report.text
