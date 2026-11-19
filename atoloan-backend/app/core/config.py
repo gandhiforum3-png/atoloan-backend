@@ -45,9 +45,6 @@ class Settings(BaseSettings):
     # AWS SES (applicant summary email)
     ses_sender_email: str = "no-reply@atoloan.com"
 
-    # Dealer Hub (dealer -> bank network lookup for /findback)
-    dealer_hub_base_url: str = "http://localhost:8000"
-
     # CORS allowed origins (comma-separated)
     # Set via CORS_ORIGINS env var (ConfigMap) or .env for local dev
     cors_origins: str = "http://localhost:5173,http://localhost:5174"
@@ -57,8 +54,10 @@ class Settings(BaseSettings):
     service_token: str = ""
 
     # dealer-hub-backend, called back (with service_token) for a dealer's bank
-    # network so their pulls only match banks they work with. Default = dev.sh port.
-    dealer_hub_base_url: str = "http://localhost:8001"
+    # network so their pulls only match banks they work with. Local dev ports:
+    # this service owns 8001, dealer-hub-backend owns 8000 — matching
+    # dealer-hub's atoloan_backend_base_url and atoloan-dealer-ui's VITE_API_URL.
+    dealer_hub_base_url: str = "http://localhost:8000"
 
     # Cloudflare Turnstile secret. When set, /auth/request-code (the only
     # anonymous entry point) must carry a valid captcha_token.
