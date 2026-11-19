@@ -45,5 +45,7 @@ def send_email(
             },
         )
     except (ClientError, BotoCoreError) as exc:
-        logger.exception("SES send_email to %s failed: %s", to_address, exc)
+        # No recipient address in the log line — these records sit alongside
+        # the FCRA credit-pull audit trail and must stay free of applicant PII.
+        logger.exception("SES send_email failed: %s", exc)
         raise

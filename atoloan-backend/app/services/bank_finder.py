@@ -320,14 +320,18 @@ async def _get_eligible_banks(
             membership_paths
         FROM bank_info
         WHERE
-            -- Bank accepts out of region loans (entire USA)
-            accept_out_region_loans = true
-            OR
-            -- No restrictions specified (entire USA)
-            (out_region_list IS NULL OR out_region_list = '{}')
-            OR
-            -- User's county is in the eligible list
-            :user_county = ANY(out_region_list)
+            -- Only admin-approved lenders are ever offered to customers
+            approval_status = 'approved'
+            AND (
+                -- Bank accepts out of region loans (entire USA)
+                accept_out_region_loans = true
+                OR
+                -- No restrictions specified (entire USA)
+                (out_region_list IS NULL OR out_region_list = '{}')
+                OR
+                -- User's county is in the eligible list
+                :user_county = ANY(out_region_list)
+            )
         ORDER BY name
     """)
 

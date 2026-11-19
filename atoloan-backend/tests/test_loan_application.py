@@ -46,8 +46,13 @@ def _dummy_prequal(result_code: str = "0", score: int = 740) -> PrequalResult:
         tier="A",
         score_range="720-850",
         transid="TX123",
+        token="report-access-token",
+        iframe_url="https://700credit.example/report?t=x",
     )
 
+
+# dealer_id is trusted only from dealer-hub, which authenticates with this token.
+DEALER_HEADERS = {"X-Service-Token": "test-service-token"}
 
 FLAT_PAYLOAD = {
     "first_name": "Jane",
@@ -59,6 +64,7 @@ FLAT_PAYLOAD = {
     "state": "CA",
     "zip_code": "94102",
     "otherDownPayment": "5000",
+    "consent": True,
 }
 
 NESTED_PAYLOAD = {
@@ -73,6 +79,7 @@ NESTED_PAYLOAD = {
         "zip": "94102",
     },
     "otherDownPayment": "5000",
+    "consent": True,
 }
 
 
@@ -176,6 +183,11 @@ class TestSaveFindbackResult:
             raw = insert_values.get("prequal_raw")
             if raw is not None:
                 assert "raw_xml" not in raw.value
+        # The credit-file access token and report URL never reach the database
+        assert insert_values, "expected the INSERT to carry bound values"
+        raw = insert_values["prequal_raw"].value
+        assert not {"raw_xml", "token", "iframe_url"} & set(raw)
+        assert raw["transid"] == "TX123"
 
     async def test_bank_offer_stored_when_provided(self) -> None:
         """bank_id, bank_name and interest_rate from best_bank reach the INSERT."""
@@ -281,7 +293,8 @@ class TestFindbackRouterFields:
             "zip_code": "94102",
             # email intentionally omitted
         }
-        resp = client.post("/findback", json=payload)
+        # Only dealer-hub must send an email — a customer's comes from the session
+        resp = client.post("/findback", json=payload, headers={"X-Service-Token": "test-service-token"})
 
         assert resp.status_code == 400
         assert "email" in resp.json()["detail"]
@@ -301,7 +314,7 @@ class TestFindbackRouterFields:
                 # email intentionally omitted
             }
         }
-        resp = client.post("/findback", json=payload)
+        resp = client.post("/findback", json=payload, headers={"X-Service-Token": "test-service-token"})
 
         assert resp.status_code == 400
         assert "email" in resp.json()["detail"]
@@ -351,7 +364,7 @@ class TestFindbackRouterFields:
 
         monkeypatch.setattr("app.api.routers.findback.save_findback_result", _failing_save)
 
-        resp = _client().post("/findback", json=FLAT_PAYLOAD)
+        resp = _client().post("/findback", json=FLAT_PAYLOAD, headers={"X-Service-Token": "test-service-token"})
 
         assert resp.status_code == 200
         body = resp.json()
@@ -553,7 +566,7 @@ class TestFindbackRouterFields:
         self._mock_save(monkeypatch)
 
         payload = {**FLAT_PAYLOAD, "dealer_id": "D-001", "answers": {"vehicle-price": "30000"}}
-        _client().post("/findback", json=payload)
+        _client().post("/findback", json=payload, headers=DEALER_HEADERS)
 
         dealer_mock.assert_awaited_once_with("D-001")
         finder_mock.assert_awaited_once()
@@ -574,11 +587,11 @@ class TestFindbackRouterFields:
         finder_mock.assert_awaited_once()
         assert finder_mock.call_args.kwargs["bank_ids"] is None
 
-    def test_dealer_hub_unavailable_falls_back_to_searching_all_banks(self, monkeypatch) -> None:
-        """dealer-hub-backend being down must not fail /findback — it just
-        degrades to searching every bank, same best-effort philosophy as
-        the rest of the bank-finder step."""
-        from app.integrations.dealer_hub_client import DealerHubUnavailableError
+    def test_dealer_hub_unavailable_offers_no_bank(self, monkeypatch) -> None:
+        """A dealer's pull may only be matched against banks in their network.
+        If that network can't be fetched, offer nothing rather than a bank the
+        dealer doesn't work with — /findback itself still succeeds."""
+        from app.integrations.dealer_hub import DealerHubUnavailableError
 
         _disable_db_checks(monkeypatch)
         self._mock_prequal(monkeypatch)
@@ -588,11 +601,11 @@ class TestFindbackRouterFields:
         self._mock_save(monkeypatch)
 
         payload = {**FLAT_PAYLOAD, "dealer_id": "D-001", "answers": {"vehicle-price": "30000"}}
-        resp = _client().post("/findback", json=payload)
+        resp = _client().post("/findback", json=payload, headers=DEALER_HEADERS)
 
         assert resp.status_code == 200
-        finder_mock.assert_awaited_once()
-        assert finder_mock.call_args.kwargs["bank_ids"] is None
+        finder_mock.assert_not_awaited()
+        assert "best_bank" not in resp.json()
 
     def test_matched_banks_included_in_response_and_saved(self, monkeypatch) -> None:
         """All matched banks (not just the best) reach both the response and
@@ -606,11 +619,14 @@ class TestFindbackRouterFields:
         }
         finder_mock = AsyncMock(return_value=[offer_a])
         monkeypatch.setattr("app.api.routers.findback.find_matching_banks", finder_mock)
+        # A dealer pull looks up the dealer's bank network first; unmocked that
+        # is a real call to dealer-hub-backend, and its failure means no offer.
+        self._mock_dealer_bank_ids(monkeypatch, bank_ids=[1])
         self._mock_engine(monkeypatch)
         save_mock = self._mock_save(monkeypatch)
 
         payload = {**FLAT_PAYLOAD, "dealer_id": "DLR-000004", "answers": {"vehicle-price": "30000"}}
-        resp = _client().post("/findback", json=payload)
+        resp = _client().post("/findback", json=payload, headers=DEALER_HEADERS)
 
         assert resp.status_code == 200
         assert resp.json()["matched_banks"] == [offer_a]

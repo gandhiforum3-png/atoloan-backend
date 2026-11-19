@@ -1,5 +1,5 @@
 """
-Unit tests for app.integrations.dealer_hub_client — the HTTP client
+Unit tests for app.integrations.dealer_hub — the HTTP client
 /findback uses to look up a dealer's mapped bank network from
 dealer-hub-backend. No real network calls: httpx.MockTransport stands in
 for dealer-hub-backend's /internal/dealers/{dealer_id}/bank-ids endpoint.
@@ -8,8 +8,8 @@ import httpx
 import pytest
 
 from app.core.config import Settings
-from app.integrations import dealer_hub_client as client_module
-from app.integrations.dealer_hub_client import DealerHubUnavailableError, get_dealer_bank_ids
+from app.integrations import dealer_hub as client_module
+from app.integrations.dealer_hub import DealerHubUnavailableError, get_dealer_bank_ids
 
 
 def _mock_settings(monkeypatch, base_url="http://dealerhub.test") -> None:
