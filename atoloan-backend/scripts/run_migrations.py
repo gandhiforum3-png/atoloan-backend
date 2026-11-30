@@ -238,6 +238,8 @@ _ALTER_STATEMENTS = [
     "ALTER TABLE customer_login_codes ADD COLUMN IF NOT EXISTS failures_window_started_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
     # Nationwide zipcode data (scripts/us_zip_codes.csv) — columns beyond the
     # original California-only zipcode/city/county.
+    "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS applied_for JSONB",
+    "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS dti_band VARCHAR(16)",
     "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS state TEXT",
     "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS zip_type TEXT",
     "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS active BOOLEAN",

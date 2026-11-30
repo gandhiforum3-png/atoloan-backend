@@ -55,12 +55,14 @@ async def update_profile(conn: AsyncConnection, email: str, changes: ProfileUpda
 
 
 async def list_customer_applications(conn: AsyncConnection, email: str) -> list[dict]:
-    """The account's own pulls (run while signed in), newest first. Offer and
-    document status only — never the credit score or tier."""
+    """The account's own pulls (run while signed in), newest first. Offer, document
+    status, what the customer applied for and a coarse DTI band — never the credit
+    score, tier, DTI ratio or the report's debt."""
     rows = (
         await conn.execute(
             text("""
                 SELECT id, created_at, bank_id, bank_name, interest_rate, term_in_months, program_name,
+                       applied_for, dti_band,
                        drivers_license_key IS NOT NULL AS has_drivers_license,
                        paycheck_key IS NOT NULL AS has_paycheck
                 FROM loan_applications
@@ -81,6 +83,8 @@ async def list_customer_applications(conn: AsyncConnection, email: str) -> list[
             "term_in_months": row["term_in_months"],
             "program_name": row["program_name"],
             "documents": {"drivers_license": row["has_drivers_license"], "paycheck": row["has_paycheck"]},
+            "applied_for": row["applied_for"],
+            "dti_band": row["dti_band"],
         }
         for row in rows
     ]

@@ -58,6 +58,9 @@ async def save_findback_result(
     customer_email: Optional[str] = None,
     # every matched bank's own offer (from find_matching_banks), or None
     matched_banks: Optional[list] = None,
+    # the applicant's own answers and a coarse DTI band (app/services/applied_for.py)
+    applied_for: Optional[dict] = None,
+    dti_band: Optional[str] = None,
 ) -> int:
     """
     Insert the user record if new, then insert a new loan_applications row.
@@ -145,6 +148,8 @@ async def save_findback_result(
             client_ip=client_ip,
             customer_email=customer_email,
             matched_banks=matched_banks,
+            applied_for=applied_for,
+            dti_band=dti_band,
         ).returning(loan_applications_table.c.id)
     )
     app_id = result.scalar_one()

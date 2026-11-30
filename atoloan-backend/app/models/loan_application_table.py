@@ -57,6 +57,11 @@ loan_applications_table = Table(
     # Every matched bank's own offer (not just the best one) — one row per
     # eligible bank, ranked cheapest first, from find_matching_banks().
     Column("matched_banks", JSONB),
+    # What the applicant asked for (vehicle, amounts, income, employment) so their
+    # account can show it back — see app/services/applied_for.py. No free text.
+    Column("applied_for", JSONB),
+    # "healthy" | "elevated" | "high" — never the ratio or the report's debt
+    Column("dti_band", String(16)),
     # Legacy (pre-accounts): hash of the guest upload token. Unused now — documents
     # are uploaded through the customer session.
     Column("upload_token_hash", String(64)),

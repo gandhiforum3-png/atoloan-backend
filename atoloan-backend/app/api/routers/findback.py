@@ -19,6 +19,7 @@ from app.db import get_engine
 from app.integrations.dealer_hub import get_dealer_bank_ids
 from app.integrations.seven_hundred import SevenHundredCreditClient
 from app.services.application_email import send_application_summary_email
+from app.services.applied_for import build_applied_for, dti_band
 from app.services.bank_finder import find_matching_banks, get_term_options_for_offer
 from app.services.loan_application_mutations import save_findback_result
 
@@ -302,6 +303,16 @@ async def _pull(
                     consent_at=consent_at,
                     client_ip=client_ip,
                     matched_banks=matched_banks or None,
+                    applied_for=build_applied_for(
+                        original_payload,
+                        vehicle_type=vehicle_type,
+                        vehicle_price=vehicle_price,
+                        vehicle_mileage=vehicle_mileage,
+                        down_payment=down_payment,
+                        loan_amount=loan_amount,
+                        monthly_income=monthly_income,
+                    ),
+                    dti_band=dti_band(dti_ratio),
                 )
             response["application_id"] = app_id
             logger.info("Saved loan application id=%d", app_id)
@@ -338,12 +349,18 @@ async def validate_zipcode(
     if not zipcode:
         raise HTTPException(status_code=400, detail="zipcode is required")
 
+    # city and state let the applicant's contact form fill itself in
     result = await conn.execute(
-        text("SELECT city FROM zipcode WHERE zipcode = :zipcode LIMIT 1"),
+        text("SELECT city, state FROM zipcode WHERE zipcode = :zipcode LIMIT 1"),
         {"zipcode": str(zipcode)},
     )
     row = result.first()
-    return {"zipcode": str(zipcode), "valid": row is not None, "city": row[0] if row else None}
+    return {
+        "zipcode": str(zipcode),
+        "valid": row is not None,
+        "city": row[0] if row else None,
+        "state": row[1] if row else None,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -492,6 +509,9 @@ def _resolve_monthly_income(original_payload: dict) -> float | None:
     """Extract a numeric monthly income from the raw request payload."""
     answers = original_payload.get("answers", {})
     income = answers.get("monthly-income")
+    if income == "other":
+        # "Other amount": the applicant typed it, like otherDownPayment
+        income = original_payload.get("otherMonthlyIncome")
     if income:
         try:
             return float(str(income))
