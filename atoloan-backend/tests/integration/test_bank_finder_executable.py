@@ -20,9 +20,9 @@ from app.core.config import get_settings
 # ---------------------------------------------------------------------------
 
 MOCK_ZIPCODES = [
-    {"zipcode": "90210", "city": "Los Angeles County"},
-    {"zipcode": "10001", "city": "New York County"},
-    {"zipcode": "60601", "city": "Cook County"},
+    {"zipcode": "90210", "city": "Beverly Hills", "county": "Los Angeles County"},
+    {"zipcode": "10001", "city": "New York",      "county": "New York County"},
+    {"zipcode": "60601", "city": "Chicago",       "county": "Cook County"},
 ]
 
 MOCK_BANKS = [
@@ -51,7 +51,7 @@ async def _setup(conn: AsyncConnection) -> None:
     await _teardown(conn)
     for z in MOCK_ZIPCODES:
         await conn.execute(
-            text("INSERT INTO zipcode (zipcode, city) VALUES (:zipcode, :city) ON CONFLICT (zipcode) DO NOTHING"),
+            text("INSERT INTO zipcode (zipcode, city, county) VALUES (:zipcode, :city, :county) ON CONFLICT (zipcode) DO NOTHING"),
             z,
         )
     for b in MOCK_BANKS:

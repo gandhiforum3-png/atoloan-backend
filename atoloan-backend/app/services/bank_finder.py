@@ -274,7 +274,7 @@ async def _get_county_from_zipcode(conn: AsyncConnection, zipcode: str) -> Optio
         County name or None if not found
     """
     query = text("""
-        SELECT city FROM zipcode WHERE zipcode = :zipcode LIMIT 1
+        SELECT county FROM zipcode WHERE zipcode = :zipcode LIMIT 1
     """)
 
     result = await conn.execute(query, {"zipcode": str(zipcode)})
@@ -329,8 +329,14 @@ async def _get_eligible_banks(
                 -- No restrictions specified (entire USA)
                 (out_region_list IS NULL OR out_region_list = '{}')
                 OR
-                -- User's county is in the eligible list
-                :user_county = ANY(out_region_list)
+                -- User's county is in the eligible list. Rate sheets list counties
+                -- both as "Alameda" and "Orange County", while the zipcode table
+                -- always says "Alameda County", so compare without the suffix.
+                EXISTS (
+                    SELECT 1 FROM unnest(out_region_list) AS region
+                    WHERE lower(regexp_replace(trim(region), '\s+county$', '', 'i'))
+                        = lower(regexp_replace(trim(:user_county), '\s+county$', '', 'i'))
+                )
             )
         ORDER BY name
     """)

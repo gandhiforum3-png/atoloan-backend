@@ -114,9 +114,17 @@ _CREATE_STATEMENTS = [
     """,
     """
     CREATE TABLE IF NOT EXISTS zipcode (
-        zipcode  TEXT PRIMARY KEY,
-        city     TEXT,
-        county   TEXT
+        zipcode                  TEXT PRIMARY KEY,
+        city                     TEXT,
+        county                   TEXT,
+        state                    TEXT,
+        zip_type                 TEXT,
+        active                   BOOLEAN,
+        other_acceptable_cities  TEXT,
+        timezone                 TEXT,
+        area_codes               TEXT,
+        latitude                 DOUBLE PRECISION,
+        longitude                DOUBLE PRECISION
     )
     """,
     """
@@ -228,6 +236,16 @@ _ALTER_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS ix_loan_applications_customer_email ON loan_applications (customer_email)",
     "ALTER TABLE customer_login_codes ADD COLUMN IF NOT EXISTS failures INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE customer_login_codes ADD COLUMN IF NOT EXISTS failures_window_started_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+    # Nationwide zipcode data (scripts/us_zip_codes.csv) — columns beyond the
+    # original California-only zipcode/city/county.
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS state TEXT",
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS zip_type TEXT",
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS active BOOLEAN",
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS other_acceptable_cities TEXT",
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS timezone TEXT",
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS area_codes TEXT",
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION",
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION",
 ]
 
 
@@ -255,7 +273,7 @@ async def run() -> None:
             logger.info("Executing: %s", stmt.strip())
             await conn.execute(text(stmt))
 
-        # Step 4: seed zipcode table from CSV (ON CONFLICT DO NOTHING — idempotent)
+        # Step 4: seed zipcode table from CSV (upsert — idempotent, refreshes existing rows)
         await _seed_zipcodes(conn)
 
         # Step 5: backfill user_id for rows written before that column existed
@@ -316,44 +334,79 @@ async def _backfill_user_ids(conn) -> None:
 async def _seed_zipcodes(conn) -> None:
     import csv
 
-    csv_path = Path(__file__).parent / "california-zip-codes.csv"
+    csv_path = Path(__file__).parent / "us_zip_codes.csv"
     if not csv_path.exists():
         logger.warning("Zipcode CSV not found at %s — skipping seed", csv_path)
         return
 
-    # Read CSV
+    def _text(value: str | None) -> str | None:
+        value = (value or "").strip()
+        return value or None
+
+    def _float(value: str | None) -> float | None:
+        value = (value or "").strip()
+        return float(value) if value else None
+
+    def _bool(value: str | None) -> bool | None:
+        value = (value or "").strip().lower()
+        if value in ("true", "1", "yes"):
+            return True
+        if value in ("false", "0", "no"):
+            return False
+        return None
+
     rows = []
     with csv_path.open(newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            zipcode = row.get("Zip Code", "").strip()
-            city    = row.get("City", "").strip()
-            county  = row.get("County", "").strip()
-            if zipcode:
-                rows.append({"zipcode": zipcode, "city": city, "county": county})
+        for row in csv.DictReader(f):
+            zipcode = _text(row.get("zip_code"))
+            if not zipcode:
+                continue
+            rows.append({
+                "zipcode": zipcode,
+                "city": _text(row.get("primary_city")),
+                "county": _text(row.get("county")),
+                "state": _text(row.get("state")),
+                "zip_type": _text(row.get("zip_type")),
+                "active": _bool(row.get("active")),
+                "other_acceptable_cities": _text(row.get("other_acceptable_cities")),
+                "timezone": _text(row.get("timezone")),
+                "area_codes": _text(row.get("area_codes")),
+                "latitude": _float(row.get("latitude")),
+                "longitude": _float(row.get("longitude")),
+            })
 
     if not rows:
         logger.warning("Zipcode CSV is empty — skipping seed")
         return
 
-    # Bulk insert in batches of 500, skip any already-existing rows
-    batch_size = 500
-    inserted = 0
-    for i in range(0, len(rows), batch_size):
-        batch = rows[i : i + batch_size]
-        values_clause = ", ".join(
-            f"('{r['zipcode']}', '{r['city'].replace(chr(39), chr(39)*2)}', '{r['county'].replace(chr(39), chr(39)*2)}')"
-            for r in batch
+    # Upsert so rows seeded from the old California-only CSV pick up the new
+    # columns, and edits to the CSV propagate on the next deploy.
+    upsert = text("""
+        INSERT INTO zipcode (
+            zipcode, city, county, state, zip_type, active,
+            other_acceptable_cities, timezone, area_codes, latitude, longitude
+        ) VALUES (
+            :zipcode, :city, :county, :state, :zip_type, :active,
+            :other_acceptable_cities, :timezone, :area_codes, :latitude, :longitude
         )
-        result = await conn.execute(text(f"""
-            INSERT INTO zipcode (zipcode, city, county)
-            VALUES {values_clause}
-            ON CONFLICT (zipcode) DO NOTHING
-        """))
-        inserted += result.rowcount
+        ON CONFLICT (zipcode) DO UPDATE SET
+            city                    = EXCLUDED.city,
+            county                  = EXCLUDED.county,
+            state                   = EXCLUDED.state,
+            zip_type                = EXCLUDED.zip_type,
+            active                  = EXCLUDED.active,
+            other_acceptable_cities = EXCLUDED.other_acceptable_cities,
+            timezone                = EXCLUDED.timezone,
+            area_codes              = EXCLUDED.area_codes,
+            latitude                = EXCLUDED.latitude,
+            longitude               = EXCLUDED.longitude
+    """)
 
-    logger.info("Zipcode seed: %d/%d rows inserted (rest already existed)", inserted, len(rows))
+    batch_size = 2000
+    for i in range(0, len(rows), batch_size):
+        await conn.execute(upsert, rows[i : i + batch_size])
 
+    logger.info("Zipcode seed: %d rows upserted from %s", len(rows), csv_path.name)
 
 if __name__ == "__main__":
     try:

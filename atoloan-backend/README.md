@@ -229,7 +229,7 @@ python scripts/run_migrations.py
 What it does:
 1. Creates all missing tables (`CREATE TABLE IF NOT EXISTS`)
 2. Applies additive column changes (`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`)
-3. Seeds the `zipcode` table from `scripts/california-zip-codes.csv` (skips existing rows)
+3. Seeds the `zipcode` table from `scripts/us_zip_codes.csv` (upserts — refreshes existing rows)
 
 In Kubernetes, this runs automatically as an **init container** before the API pod starts — no manual migration step needed on deploy.
 
@@ -284,7 +284,7 @@ atoloan-backend/              ← repo root
     │       └── seven_hundred.py          ← 700Credit API client
     ├── scripts/
     │   ├── run_migrations.py             ← DB migration + zipcode seed
-    │   ├── california-zip-codes.csv      ← 2,657 CA zip codes
+    │   ├── us_zip_codes.csv              ← 42,788 US zip codes (zipcode seed)
     ├── tests/
     │   ├── test_findback.py              ← unit tests
     │   ├── test_loan_application.py      ← unit tests
