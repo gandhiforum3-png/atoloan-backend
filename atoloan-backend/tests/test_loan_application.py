@@ -46,8 +46,13 @@ def _dummy_prequal(result_code: str = "0", score: int = 740) -> PrequalResult:
         tier="A",
         score_range="720-850",
         transid="TX123",
+        token="report-access-token",
+        iframe_url="https://700credit.example/report?t=x",
     )
 
+
+# dealer_id is trusted only from dealer-hub, which authenticates with this token.
+DEALER_HEADERS = {"X-Service-Token": "test-service-token"}
 
 FLAT_PAYLOAD = {
     "first_name": "Jane",
@@ -59,6 +64,7 @@ FLAT_PAYLOAD = {
     "state": "CA",
     "zip_code": "94102",
     "otherDownPayment": "5000",
+    "consent": True,
 }
 
 NESTED_PAYLOAD = {
@@ -73,6 +79,7 @@ NESTED_PAYLOAD = {
         "zip": "94102",
     },
     "otherDownPayment": "5000",
+    "consent": True,
 }
 
 
@@ -176,6 +183,11 @@ class TestSaveFindbackResult:
             raw = insert_values.get("prequal_raw")
             if raw is not None:
                 assert "raw_xml" not in raw.value
+        # The credit-file access token and report URL never reach the database
+        assert insert_values, "expected the INSERT to carry bound values"
+        raw = insert_values["prequal_raw"].value
+        assert not {"raw_xml", "token", "iframe_url"} & set(raw)
+        assert raw["transid"] == "TX123"
 
     async def test_bank_offer_stored_when_provided(self) -> None:
         """bank_id, bank_name and interest_rate from best_bank reach the INSERT."""
@@ -241,10 +253,10 @@ class TestFindbackRouterFields:
         monkeypatch.setattr("app.api.routers.findback.save_findback_result", mock)
         return mock
 
-    def _mock_prequal(self, monkeypatch) -> None:
+    def _mock_prequal(self, monkeypatch, score: int = 740) -> None:
         class DummyClient:
             def send_prequalify(self, **_) -> PrequalResult:
-                return _dummy_prequal()
+                return _dummy_prequal(score=score)
 
         monkeypatch.setattr(
             "app.api.routers.findback.SevenHundredCreditClient",
@@ -252,8 +264,11 @@ class TestFindbackRouterFields:
         )
 
     def _mock_bank_finder(self, monkeypatch, offer: dict | None = None) -> AsyncMock:
-        mock = AsyncMock(return_value=offer)
-        monkeypatch.setattr("app.api.routers.findback.find_best_bank", mock)
+        """findback now calls find_matching_banks() and derives best_offer =
+        matched_banks[0] — wrap the single offer into that list shape so
+        existing call sites (`offer=...`) don't need to change."""
+        mock = AsyncMock(return_value=[offer] if offer else [])
+        monkeypatch.setattr("app.api.routers.findback.find_matching_banks", mock)
         return mock
 
     def _mock_engine(self, monkeypatch) -> None:
@@ -278,7 +293,8 @@ class TestFindbackRouterFields:
             "zip_code": "94102",
             # email intentionally omitted
         }
-        resp = client.post("/findback", json=payload)
+        # Only dealer-hub must send an email — a customer's comes from the session
+        resp = client.post("/findback", json=payload, headers={"X-Service-Token": "test-service-token"})
 
         assert resp.status_code == 400
         assert "email" in resp.json()["detail"]
@@ -298,7 +314,7 @@ class TestFindbackRouterFields:
                 # email intentionally omitted
             }
         }
-        resp = client.post("/findback", json=payload)
+        resp = client.post("/findback", json=payload, headers={"X-Service-Token": "test-service-token"})
 
         assert resp.status_code == 400
         assert "email" in resp.json()["detail"]
@@ -348,7 +364,7 @@ class TestFindbackRouterFields:
 
         monkeypatch.setattr("app.api.routers.findback.save_findback_result", _failing_save)
 
-        resp = _client().post("/findback", json=FLAT_PAYLOAD)
+        resp = _client().post("/findback", json=FLAT_PAYLOAD, headers={"X-Service-Token": "test-service-token"})
 
         assert resp.status_code == 200
         body = resp.json()
@@ -461,5 +477,186 @@ class TestFindbackRouterFields:
         self._mock_save(monkeypatch)
 
         _client().post("/findback", json=FLAT_PAYLOAD)  # otherDownPayment=5000, no vehicle-price
+
+        finder_mock.assert_not_awaited()
+
+    def test_bank_finder_receives_real_credit_score_not_hardcoded(self, monkeypatch) -> None:
+        """
+        Regression test: findback used to pass a hardcoded 740 to
+        find_best_bank() regardless of what 700Credit actually returned.
+        It must now use the real score from the prequal result.
+        """
+        _disable_db_checks(monkeypatch)
+        self._mock_prequal(monkeypatch, score=870)  # a real score that isn't 740
+        finder_mock = self._mock_bank_finder(monkeypatch, offer=None)
+        self._mock_engine(monkeypatch)
+        self._mock_save(monkeypatch)
+
+        payload = {**FLAT_PAYLOAD, "answers": {"vehicle-price": "30000"}}
+        _client().post("/findback", json=payload)
+
+        finder_mock.assert_awaited_once()
+        assert finder_mock.call_args.kwargs["credit_score"] == 870
+
+    def test_bank_finder_receives_vehicle_type_and_mileage(self, monkeypatch) -> None:
+        _disable_db_checks(monkeypatch)
+        self._mock_prequal(monkeypatch)
+        finder_mock = self._mock_bank_finder(monkeypatch, offer=None)
+        self._mock_engine(monkeypatch)
+        self._mock_save(monkeypatch)
+
+        payload = {
+            **FLAT_PAYLOAD,
+            "answers": {"vehicle-price": "30000", "vehicle-type": "Used", "vehicle-mileage": "42000"},
+        }
+        _client().post("/findback", json=payload)
+
+        finder_mock.assert_awaited_once()
+        kwargs = finder_mock.call_args.kwargs
+        assert kwargs["vehicle_type"] == "Used"
+        assert kwargs["vehicle_mileage"] == 42000
+
+    def test_bank_finder_gets_none_vehicle_type_when_omitted(self, monkeypatch) -> None:
+        """Vehicle type/mileage are optional — omitting them must not block
+        the bank finder call, just pass None through (no filtering)."""
+        _disable_db_checks(monkeypatch)
+        self._mock_prequal(monkeypatch)
+        finder_mock = self._mock_bank_finder(monkeypatch, offer=None)
+        self._mock_engine(monkeypatch)
+        self._mock_save(monkeypatch)
+
+        payload = {**FLAT_PAYLOAD, "answers": {"vehicle-price": "30000"}}
+        _client().post("/findback", json=payload)
+
+        finder_mock.assert_awaited_once()
+        kwargs = finder_mock.call_args.kwargs
+        assert kwargs["vehicle_type"] is None
+        assert kwargs["vehicle_mileage"] is None
+
+    def test_bank_finder_ignores_unrecognized_vehicle_type(self, monkeypatch) -> None:
+        """An unrecognized vehicle-type value must not be forwarded as a
+        literal — it can never match a loan_program_items.vehicle_type row,
+        which would silently exclude every program instead of matching all."""
+        _disable_db_checks(monkeypatch)
+        self._mock_prequal(monkeypatch)
+        finder_mock = self._mock_bank_finder(monkeypatch, offer=None)
+        self._mock_engine(monkeypatch)
+        self._mock_save(monkeypatch)
+
+        payload = {
+            **FLAT_PAYLOAD,
+            "answers": {"vehicle-price": "30000", "vehicle-type": "Truck"},
+        }
+        _client().post("/findback", json=payload)
+
+        finder_mock.assert_awaited_once()
+        assert finder_mock.call_args.kwargs["vehicle_type"] is None
+
+    def _mock_dealer_bank_ids(self, monkeypatch, bank_ids=None, side_effect=None) -> AsyncMock:
+        mock = AsyncMock(return_value=bank_ids, side_effect=side_effect)
+        monkeypatch.setattr("app.api.routers.findback.get_dealer_bank_ids", mock)
+        return mock
+
+    def test_dealer_id_given_restricts_search_to_dealer_network(self, monkeypatch) -> None:
+        _disable_db_checks(monkeypatch)
+        self._mock_prequal(monkeypatch)
+        finder_mock = self._mock_bank_finder(monkeypatch, offer=None)
+        dealer_mock = self._mock_dealer_bank_ids(monkeypatch, bank_ids=[2, 5])
+        self._mock_engine(monkeypatch)
+        self._mock_save(monkeypatch)
+
+        payload = {**FLAT_PAYLOAD, "dealer_id": "D-001", "answers": {"vehicle-price": "30000"}}
+        _client().post("/findback", json=payload, headers=DEALER_HEADERS)
+
+        dealer_mock.assert_awaited_once_with("D-001")
+        finder_mock.assert_awaited_once()
+        assert finder_mock.call_args.kwargs["bank_ids"] == [2, 5]
+
+    def test_no_dealer_id_searches_every_bank(self, monkeypatch) -> None:
+        _disable_db_checks(monkeypatch)
+        self._mock_prequal(monkeypatch)
+        finder_mock = self._mock_bank_finder(monkeypatch, offer=None)
+        dealer_mock = self._mock_dealer_bank_ids(monkeypatch)
+        self._mock_engine(monkeypatch)
+        self._mock_save(monkeypatch)
+
+        payload = {**FLAT_PAYLOAD, "answers": {"vehicle-price": "30000"}}
+        _client().post("/findback", json=payload)
+
+        dealer_mock.assert_not_awaited()
+        finder_mock.assert_awaited_once()
+        assert finder_mock.call_args.kwargs["bank_ids"] is None
+
+    def test_dealer_hub_unavailable_offers_no_bank(self, monkeypatch) -> None:
+        """A dealer's pull may only be matched against banks in their network.
+        If that network can't be fetched, offer nothing rather than a bank the
+        dealer doesn't work with — /findback itself still succeeds."""
+        from app.integrations.dealer_hub import DealerHubUnavailableError
+
+        _disable_db_checks(monkeypatch)
+        self._mock_prequal(monkeypatch)
+        finder_mock = self._mock_bank_finder(monkeypatch, offer=None)
+        self._mock_dealer_bank_ids(monkeypatch, side_effect=DealerHubUnavailableError("connection refused"))
+        self._mock_engine(monkeypatch)
+        self._mock_save(monkeypatch)
+
+        payload = {**FLAT_PAYLOAD, "dealer_id": "D-001", "answers": {"vehicle-price": "30000"}}
+        resp = _client().post("/findback", json=payload, headers=DEALER_HEADERS)
+
+        assert resp.status_code == 200
+        finder_mock.assert_not_awaited()
+        assert "best_bank" not in resp.json()
+
+    def test_matched_banks_included_in_response_and_saved(self, monkeypatch) -> None:
+        """All matched banks (not just the best) reach both the response and
+        the persisted loan application row, per-dealer."""
+        _disable_db_checks(monkeypatch)
+        self._mock_prequal(monkeypatch)
+        offer_a = {
+            "bank_id": 1, "bank_name": "Cheapest CU", "interest_rate": "3.99%",
+            "rate_value": 3.99, "effective_rate": 3.99, "program_name": "Auto",
+            "tier_name": "Gold", "term_in_months": 60, "min_loan_amount": 5000, "max_loan_amount": 50000,
+        }
+        finder_mock = AsyncMock(return_value=[offer_a])
+        monkeypatch.setattr("app.api.routers.findback.find_matching_banks", finder_mock)
+        # A dealer pull looks up the dealer's bank network first; unmocked that
+        # is a real call to dealer-hub-backend, and its failure means no offer.
+        self._mock_dealer_bank_ids(monkeypatch, bank_ids=[1])
+        self._mock_engine(monkeypatch)
+        save_mock = self._mock_save(monkeypatch)
+
+        payload = {**FLAT_PAYLOAD, "dealer_id": "DLR-000004", "answers": {"vehicle-price": "30000"}}
+        resp = _client().post("/findback", json=payload, headers=DEALER_HEADERS)
+
+        assert resp.status_code == 200
+        assert resp.json()["matched_banks"] == [offer_a]
+        assert resp.json()["best_bank"]["bank_id"] == 1
+
+        kwargs = save_mock.call_args.kwargs
+        assert kwargs["dealer_id"] == "DLR-000004"
+        assert kwargs["matched_banks"] == [offer_a]
+
+    def test_no_dealer_id_saves_none(self, monkeypatch) -> None:
+        _disable_db_checks(monkeypatch)
+        self._mock_prequal(monkeypatch)
+        self._mock_bank_finder(monkeypatch)
+        self._mock_engine(monkeypatch)
+        save_mock = self._mock_save(monkeypatch)
+
+        _client().post("/findback", json=FLAT_PAYLOAD)
+
+        assert save_mock.call_args.kwargs["dealer_id"] is None
+
+    def test_bank_finder_skipped_when_prequal_score_missing(self, monkeypatch) -> None:
+        """No real score (e.g. no-hit result) means bank finder can't run —
+        it must be skipped rather than silently falling back to a guess."""
+        _disable_db_checks(monkeypatch)
+        self._mock_prequal(monkeypatch, score=None)
+        finder_mock = self._mock_bank_finder(monkeypatch, offer=None)
+        self._mock_engine(monkeypatch)
+        self._mock_save(monkeypatch)
+
+        payload = {**FLAT_PAYLOAD, "answers": {"vehicle-price": "30000"}}
+        _client().post("/findback", json=payload)
 
         finder_mock.assert_not_awaited()

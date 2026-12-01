@@ -1,7 +1,9 @@
 """
-Persist findback results: upsert user record, insert loan application row.
+Persist findback results: insert user record if new, insert loan application row.
 """
+import hashlib
 import logging
+from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import insert, text
@@ -9,8 +11,24 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.models.loan_application_table import loan_applications_table
 from app.models.user_table import user_table
+from app.services.customer_auth import normalize_email
 
 logger = logging.getLogger(__name__)
+
+
+def user_id_from_email(email: str) -> int:
+    """
+    Deterministic numeric id derived from the email — same email always
+    produces the same user_id, so it can be used to tie a user's records
+    together (and as a stable dedup key) without a lookup. Not a security
+    hash: emails aren't secret, this is purely an identifier.
+
+    First 15 hex digits of SHA-256(lowercased, trimmed email) as an int —
+    fits comfortably inside a signed 64-bit BIGINT (max ~9.2e18 vs this
+    value's max ~1.15e18).
+    """
+    digest = hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()
+    return int(digest[:15], 16)
 
 
 async def save_findback_result(
@@ -30,31 +48,56 @@ async def save_findback_result(
     credit_score: Optional[int],
     # 700Credit prequal result dict (from PrequalResult.to_dict())
     prequal: dict,
-    # best bank offer dict (from find_best_bank) or None
+    # best bank offer dict (from find_best_bank / matched_banks[0]) or None
     best_bank: Optional[dict],
+    upload_token_hash: Optional[str] = None,
+    # which dealer's soft-pull tab this came through, or None
+    dealer_id: Optional[str] = None,
+    consent_at: Optional[datetime] = None,
+    client_ip: Optional[str] = None,
+    customer_email: Optional[str] = None,
+    # every matched bank's own offer (from find_matching_banks), or None
+    matched_banks: Optional[list] = None,
+    # the applicant's own answers and a coarse DTI band (app/services/applied_for.py)
+    applied_for: Optional[dict] = None,
+    dti_band: Optional[str] = None,
 ) -> int:
     """
-    Upsert the user record then insert a new loan_applications row.
+    Insert the user record if new, then insert a new loan_applications row.
 
     Returns the new loan application id.
     """
-    # --- 1. Upsert user ---
+    # One spelling per address, whoever typed it (customer, dealer, guest)
+    email = normalize_email(email)
+    user_id = user_id_from_email(email)
+    # --- 1. Insert user if new ---
+    # Unverified (dealer/service) pulls never rewrite an existing record. A pull
+    # from the customer's own verified session fills profile fields that are
+    # still empty — so their next application is pre-filled — and never
+    # overwrites what they've already set. Each application keeps its own snapshot.
+    on_conflict = (
+        """DO UPDATE SET
+                user_id      = EXCLUDED.user_id,
+                first_name   = CASE WHEN users.first_name = '' THEN EXCLUDED.first_name ELSE users.first_name END,
+                last_name    = CASE WHEN users.last_name = '' THEN EXCLUDED.last_name ELSE users.last_name END,
+                address      = COALESCE(users.address, EXCLUDED.address),
+                city         = COALESCE(users.city, EXCLUDED.city),
+                state        = COALESCE(users.state, EXCLUDED.state),
+                zipcode      = COALESCE(users.zipcode, EXCLUDED.zipcode),
+                phone_number = COALESCE(users.phone_number, EXCLUDED.phone_number),
+                last_modified_at = NOW()"""
+        if customer_email
+        else "DO NOTHING"
+    )
     await conn.execute(
-        text("""
-            INSERT INTO users (email, first_name, last_name, address, city, state, zipcode, phone_number)
-            VALUES (:email, :first_name, :last_name, :address, :city, :state, :zipcode, :phone_number)
-            ON CONFLICT (email) DO UPDATE SET
-                first_name   = EXCLUDED.first_name,
-                last_name    = EXCLUDED.last_name,
-                address      = COALESCE(EXCLUDED.address, users.address),
-                city         = COALESCE(EXCLUDED.city, users.city),
-                state        = COALESCE(EXCLUDED.state, users.state),
-                zipcode      = COALESCE(EXCLUDED.zipcode, users.zipcode),
-                phone_number = COALESCE(EXCLUDED.phone_number, users.phone_number),
-                last_modified_at = NOW()
+        text(f"""
+            INSERT INTO users (email, user_id, first_name, last_name, address, city, state, zipcode, phone_number)
+            VALUES (:email, :user_id, :first_name, :last_name, :address, :city, :state, :zipcode, :phone_number)
+            ON CONFLICT (email) {on_conflict}
         """),
         {
             "email": email,
+            "user_id": user_id,
             "first_name": first_name,
             "last_name": last_name,
             "address": address,
@@ -64,14 +107,17 @@ async def save_findback_result(
             "phone_number": phone_number,
         },
     )
-    logger.info("Upserted user: %s", email)
+    logger.info("Recorded user: %s (user_id=%d)", email, user_id)
 
     # --- 2. Insert loan application ---
-    # Strip raw_xml from prequal before storing as JSONB
-    prequal_raw = {k: v for k, v in prequal.items() if k != "raw_xml"}
+    # The raw report, its access token and the report URL are the consumer's
+    # full credit file — the summary columns are all we keep.
+    prequal_raw = {k: v for k, v in prequal.items() if k not in ("raw_xml", "token", "iframe_url")}
 
     result = await conn.execute(
         insert(loan_applications_table).values(
+            dealer_id=dealer_id,
+            user_id=user_id,
             email=email,
             first_name=first_name,
             last_name=last_name,
@@ -97,8 +143,15 @@ async def save_findback_result(
             term_in_months=best_bank.get("term_in_months") if best_bank else None,
             min_loan_amount=best_bank.get("min_loan_amount") if best_bank else None,
             max_loan_amount=best_bank.get("max_loan_amount") if best_bank else None,
+            upload_token_hash=upload_token_hash,
+            consent_at=consent_at,
+            client_ip=client_ip,
+            customer_email=customer_email,
+            matched_banks=matched_banks,
+            applied_for=applied_for,
+            dti_band=dti_band,
         ).returning(loan_applications_table.c.id)
     )
     app_id = result.scalar_one()
-    logger.info("Inserted loan application id=%d for user %s", app_id, email)
+    logger.info("Inserted loan application id=%d", app_id)
     return app_id

@@ -8,12 +8,16 @@ What it does:
   1. Creates all tables that don't exist yet (via SQLAlchemy metadata.create_all).
   2. Runs additive ALTER TABLE statements for columns added after initial schema
      creation (these are idempotent — IF NOT EXISTS).
-  3. Exits 0 on success, non-zero on failure (causing the init container to
+  3. If APP_PGUSER / APP_PGPASSWORD are set, creates that least-privilege
+     login role (data read/write only — no DDL) for the API to connect as.
+     Migrations themselves keep running as the owner/master user.
+  4. Exits 0 on success, non-zero on failure (causing the init container to
      fail and preventing the API pod from starting).
 """
 
 import asyncio
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -51,6 +55,7 @@ _CREATE_STATEMENTS = [
     CREATE TABLE IF NOT EXISTS bank_info (
         bank_id                             SERIAL PRIMARY KEY,
         name                                TEXT UNIQUE,
+        approval_status                     TEXT NOT NULL DEFAULT 'pending',
         effective_date                      DATE,
         replaces_rate_sheet_date            DATE,
         address                             TEXT,
@@ -109,9 +114,17 @@ _CREATE_STATEMENTS = [
     """,
     """
     CREATE TABLE IF NOT EXISTS zipcode (
-        zipcode  TEXT PRIMARY KEY,
-        city     TEXT,
-        county   TEXT
+        zipcode                  TEXT PRIMARY KEY,
+        city                     TEXT,
+        county                   TEXT,
+        state                    TEXT,
+        zip_type                 TEXT,
+        active                   BOOLEAN,
+        other_acceptable_cities  TEXT,
+        timezone                 TEXT,
+        area_codes               TEXT,
+        latitude                 DOUBLE PRECISION,
+        longitude                DOUBLE PRECISION
     )
     """,
     """
@@ -168,6 +181,73 @@ _ALTER_STATEMENTS = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS zipcode VARCHAR(20)",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS drivers_license_key VARCHAR(1024)",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS paycheck_key VARCHAR(1024)",
+    # Rate sheet schema optimization (docs/rate_sheet_schema_optimization.md), Phase 1 (#1-#4):
+    # numeric fields derived alongside the existing free-text ones so matching/ranking
+    # doesn't have to re-parse strings at query time. NULL on rows ingested before this
+    # migration until that bank's rate sheet is re-uploaded.
+    "ALTER TABLE bank_info ADD COLUMN IF NOT EXISTS maximum_debt_to_income_ratio_value NUMERIC",
+    "ALTER TABLE loan_program_items ADD COLUMN IF NOT EXISTS base_ltv_value NUMERIC",
+    "ALTER TABLE loan_program_items ADD COLUMN IF NOT EXISTS max_ltv_value NUMERIC",
+    "ALTER TABLE loan_program_items ADD COLUMN IF NOT EXISTS mileage_limit_value INTEGER",
+    "ALTER TABLE loan_program_items ADD COLUMN IF NOT EXISTS rate_value NUMERIC",
+    # Rate sheet schema optimization, Phase 2 (#6, #9, #10): constrained categorical fields
+    # (values are enforced at the Pydantic/LLM-extraction layer via Literal types, not a DB
+    # CHECK constraint, matching how item_type/value_type are already handled).
+    "ALTER TABLE bank_info ADD COLUMN IF NOT EXISTS credit_bureau TEXT",
+    "ALTER TABLE bank_info ADD COLUMN IF NOT EXISTS credit_score_model TEXT",
+    "ALTER TABLE rate_policy_items ADD COLUMN IF NOT EXISTS fee_category TEXT",
+    "ALTER TABLE loan_program_items ADD COLUMN IF NOT EXISTS tier_rank INTEGER",
+    # Rate sheet schema optimization, Phase 6 (#28, #30): condition classification for
+    # discounts/adjustments, and multi-path membership eligibility, so bank_finder can apply
+    # discounts and pre-filter by membership without re-parsing free text at query time.
+    "ALTER TABLE rate_policy_items ADD COLUMN IF NOT EXISTS condition_type TEXT",
+    "ALTER TABLE rate_policy_items ADD COLUMN IF NOT EXISTS threshold_value NUMERIC",
+    "ALTER TABLE bank_info ADD COLUMN IF NOT EXISTS membership_paths TEXT[]",
+    # Dealer-scoped soft pull: link an application to the dealer who ran it,
+    # and store every matched bank's own offer (not just the single best).
+    "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS dealer_id VARCHAR(20)",
+    "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS matched_banks JSONB",
+    # Deterministic per-email user_id (see loan_application_mutations.user_id_from_email) —
+    # a stable join key across users/loan_applications independent of raw email matching.
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS user_id BIGINT",
+    # Postgres has no ADD CONSTRAINT IF NOT EXISTS for UNIQUE — a unique
+    # index is the idempotent equivalent.
+    "CREATE UNIQUE INDEX IF NOT EXISTS users_user_id_key ON users (user_id)",
+    "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS user_id BIGINT",
+    # Lenders: existing rows are grandfathered as approved; anything inserted
+    # afterwards (dealer-submitted rate sheets) starts pending until an admin
+    # approves it, and only approved lenders are matched to customers.
+    "ALTER TABLE bank_info ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'approved'",
+    "ALTER TABLE bank_info ALTER COLUMN approval_status SET DEFAULT 'pending'",
+    # Credit-pull audit trail (FCRA): who ran it, consent time, origin IP
+    "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS consent_at TIMESTAMPTZ",
+    "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS client_ip VARCHAR(64)",
+    "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS upload_token_hash VARCHAR(64)",
+    # Uploaded documents belong to the application, not to an unverified email
+    "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS drivers_license_key VARCHAR(1024)",
+    "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS paycheck_key VARCHAR(1024)",
+    # Customer accounts (sign-in tables themselves come from metadata.create_all)
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'active'",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS id BIGINT GENERATED BY DEFAULT AS IDENTITY",
+    "CREATE UNIQUE INDEX IF NOT EXISTS users_id_key ON users (id)",
+    "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS customer_email VARCHAR(320)",
+    "CREATE INDEX IF NOT EXISTS ix_loan_applications_customer_email ON loan_applications (customer_email)",
+    "ALTER TABLE customer_login_codes ADD COLUMN IF NOT EXISTS failures INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE customer_login_codes ADD COLUMN IF NOT EXISTS failures_window_started_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+    # Nationwide zipcode data (scripts/us_zip_codes.csv) — columns beyond the
+    # original California-only zipcode/city/county.
+    "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS applied_for JSONB",
+    "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS dti_band VARCHAR(16)",
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS state TEXT",
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS zip_type TEXT",
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS active BOOLEAN",
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS other_acceptable_cities TEXT",
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS timezone TEXT",
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS area_codes TEXT",
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION",
+    "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION",
 ]
 
 
@@ -195,53 +275,140 @@ async def run() -> None:
             logger.info("Executing: %s", stmt.strip())
             await conn.execute(text(stmt))
 
-        # Step 4: seed zipcode table from CSV (ON CONFLICT DO NOTHING — idempotent)
+        # Step 4: seed zipcode table from CSV (upsert — idempotent, refreshes existing rows)
         await _seed_zipcodes(conn)
 
-    logger.info("All migrations complete — 6 tables ready.")
+        # Step 5: backfill user_id for rows written before that column existed
+        await _backfill_user_ids(conn)
+
+        # Step 6: the API's own role — after all tables exist so the grants cover them
+        await _ensure_app_role(conn)
+
+    logger.info("All migrations complete — 8 tables ready.")
+
+
+async def _ensure_app_role(conn) -> None:
+    """Create/refresh the API's login role: read/write data, nothing else.
+    A SQL injection or stolen API credential then can't drop tables, create
+    roles or read other databases the way the RDS master user could."""
+    user = os.getenv("APP_PGUSER", "").strip()
+    password = os.getenv("APP_PGPASSWORD", "")
+    if not user or not password:
+        logger.info("APP_PGUSER/APP_PGPASSWORD not set — skipping app role (API uses the migration user)")
+        return
+
+    exists = await conn.scalar(text("SELECT 1 FROM pg_roles WHERE rolname = :u"), {"u": user})
+    verb = "ALTER" if exists else "CREATE"
+    # Identifiers and the password literal are quoted by Postgres' format(%I/%L);
+    # exec_driver_sql so a ':' in the generated SQL is never read as a bind param.
+    statements = [
+        f"SELECT format('{verb} ROLE %I WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD %L', CAST(:u AS text), CAST(:p AS text))",
+        "SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), CAST(:u AS text))",
+        "SELECT format('GRANT USAGE ON SCHEMA public TO %I', CAST(:u AS text))",
+        "SELECT format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO %I', CAST(:u AS text))",
+        "SELECT format('GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO %I', CAST(:u AS text))",
+    ]
+    for stmt in statements:
+        sql = await conn.scalar(text(stmt), {"u": user, "p": password})
+        await conn.exec_driver_sql(sql)
+    logger.info("App role %s ready (%s)", user, verb.lower())
+
+
+async def _backfill_user_ids(conn) -> None:
+    from app.services.loan_application_mutations import user_id_from_email  # noqa: PLC0415
+
+    result = await conn.execute(text("SELECT email FROM users WHERE user_id IS NULL"))
+    emails = [row[0] for row in result.fetchall()]
+    for email in emails:
+        uid = user_id_from_email(email)
+        await conn.execute(
+            text("UPDATE users SET user_id = :uid WHERE email = :email"),
+            {"uid": uid, "email": email},
+        )
+        await conn.execute(
+            text("UPDATE loan_applications SET user_id = :uid WHERE email = :email AND user_id IS NULL"),
+            {"uid": uid, "email": email},
+        )
+    if emails:
+        logger.info("Backfilled user_id for %d user(s)", len(emails))
 
 
 async def _seed_zipcodes(conn) -> None:
     import csv
 
-    csv_path = Path(__file__).parent / "california-zip-codes.csv"
+    csv_path = Path(__file__).parent / "us_zip_codes.csv"
     if not csv_path.exists():
         logger.warning("Zipcode CSV not found at %s — skipping seed", csv_path)
         return
 
-    # Read CSV
+    def _text(value: str | None) -> str | None:
+        value = (value or "").strip()
+        return value or None
+
+    def _float(value: str | None) -> float | None:
+        value = (value or "").strip()
+        return float(value) if value else None
+
+    def _bool(value: str | None) -> bool | None:
+        value = (value or "").strip().lower()
+        if value in ("true", "1", "yes"):
+            return True
+        if value in ("false", "0", "no"):
+            return False
+        return None
+
     rows = []
     with csv_path.open(newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            zipcode = row.get("Zip Code", "").strip()
-            city    = row.get("City", "").strip()
-            county  = row.get("County", "").strip()
-            if zipcode:
-                rows.append({"zipcode": zipcode, "city": city, "county": county})
+        for row in csv.DictReader(f):
+            zipcode = _text(row.get("zip_code"))
+            if not zipcode:
+                continue
+            rows.append({
+                "zipcode": zipcode,
+                "city": _text(row.get("primary_city")),
+                "county": _text(row.get("county")),
+                "state": _text(row.get("state")),
+                "zip_type": _text(row.get("zip_type")),
+                "active": _bool(row.get("active")),
+                "other_acceptable_cities": _text(row.get("other_acceptable_cities")),
+                "timezone": _text(row.get("timezone")),
+                "area_codes": _text(row.get("area_codes")),
+                "latitude": _float(row.get("latitude")),
+                "longitude": _float(row.get("longitude")),
+            })
 
     if not rows:
         logger.warning("Zipcode CSV is empty — skipping seed")
         return
 
-    # Bulk insert in batches of 500, skip any already-existing rows
-    batch_size = 500
-    inserted = 0
-    for i in range(0, len(rows), batch_size):
-        batch = rows[i : i + batch_size]
-        values_clause = ", ".join(
-            f"('{r['zipcode']}', '{r['city'].replace(chr(39), chr(39)*2)}', '{r['county'].replace(chr(39), chr(39)*2)}')"
-            for r in batch
+    # Upsert so rows seeded from the old California-only CSV pick up the new
+    # columns, and edits to the CSV propagate on the next deploy.
+    upsert = text("""
+        INSERT INTO zipcode (
+            zipcode, city, county, state, zip_type, active,
+            other_acceptable_cities, timezone, area_codes, latitude, longitude
+        ) VALUES (
+            :zipcode, :city, :county, :state, :zip_type, :active,
+            :other_acceptable_cities, :timezone, :area_codes, :latitude, :longitude
         )
-        result = await conn.execute(text(f"""
-            INSERT INTO zipcode (zipcode, city, county)
-            VALUES {values_clause}
-            ON CONFLICT (zipcode) DO NOTHING
-        """))
-        inserted += result.rowcount
+        ON CONFLICT (zipcode) DO UPDATE SET
+            city                    = EXCLUDED.city,
+            county                  = EXCLUDED.county,
+            state                   = EXCLUDED.state,
+            zip_type                = EXCLUDED.zip_type,
+            active                  = EXCLUDED.active,
+            other_acceptable_cities = EXCLUDED.other_acceptable_cities,
+            timezone                = EXCLUDED.timezone,
+            area_codes              = EXCLUDED.area_codes,
+            latitude                = EXCLUDED.latitude,
+            longitude               = EXCLUDED.longitude
+    """)
 
-    logger.info("Zipcode seed: %d/%d rows inserted (rest already existed)", inserted, len(rows))
+    batch_size = 2000
+    for i in range(0, len(rows), batch_size):
+        await conn.execute(upsert, rows[i : i + batch_size])
 
+    logger.info("Zipcode seed: %d rows upserted from %s", len(rows), csv_path.name)
 
 if __name__ == "__main__":
     try:

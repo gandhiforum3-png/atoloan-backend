@@ -1,4 +1,5 @@
 from sqlalchemy import (
+    BigInteger,
     Column,
     DateTime,
     Integer,
@@ -17,6 +18,13 @@ loan_applications_table = Table(
     "loan_applications",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
+    # Which dealer's soft-pull tab this application was submitted through —
+    # null for applications submitted directly via atoloan-ui (no dealer).
+    Column("dealer_id", String(20)),
+    # Deterministic hash of the applicant's email — same value as
+    # users.user_id for this email, so an applicant's applications can be
+    # grouped/joined by a stable key instead of raw email matching.
+    Column("user_id", BigInteger),
     # User identity
     Column("email", String(320)),
     Column("first_name", String(100), nullable=False),
@@ -46,6 +54,27 @@ loan_applications_table = Table(
     Column("term_in_months", Integer),
     Column("min_loan_amount", Integer),
     Column("max_loan_amount", Integer),
+    # Every matched bank's own offer (not just the best one) — one row per
+    # eligible bank, ranked cheapest first, from find_matching_banks().
+    Column("matched_banks", JSONB),
+    # What the applicant asked for (vehicle, amounts, income, employment) so their
+    # account can show it back — see app/services/applied_for.py. No free text.
+    Column("applied_for", JSONB),
+    # "healthy" | "elevated" | "high" — never the ratio or the report's debt
+    Column("dti_band", String(16)),
+    # Legacy (pre-accounts): hash of the guest upload token. Unused now — documents
+    # are uploaded through the customer session.
+    Column("upload_token_hash", String(64)),
+    # S3 keys of the documents uploaded with that token
+    Column("drivers_license_key", String(1024)),
+    Column("paycheck_key", String(1024)),
+    # Verified account that ran this pull (set from the session, never the
+    # payload). Null for guest and dealer pulls — those never show in an account.
+    Column("customer_email", String(320), index=True),
+    # Credit-pull audit trail: when the consumer consented and the request's
+    # origin IP. Who ran it is `dealer_id` above (null = customer self-service).
+    Column("consent_at", DateTime(timezone=True)),
+    Column("client_ip", String(64)),
     Column(
         "created_at",
         DateTime(timezone=True),
