@@ -1,6 +1,6 @@
 # ATOLoan Backend
 
-FastAPI backend for auto loan processing: credit checks, bank matching and credit union management. Rate sheet parsing and ingestion run in the separate [atoloans-rate-sheets](https://github.com/gandhiforum3-png/atoloans-rate-sheets) service.
+FastAPI backend for auto loan processing: customer accounts and sign-in, loan application records, and credit union management. Credit checks and bank matching (`POST /findback`) run in the separate [atoloans-bank-finder](https://github.com/gandhiforum3-png/atoloans-bank-finder) service, and rate sheet parsing and ingestion in [atoloans-rate-sheets](https://github.com/gandhiforum3-png/atoloans-rate-sheets).
 
 ## 🚀 Quick Start
 
@@ -21,7 +21,6 @@ pip install -r atoloan-backend/requirements.txt
 2. Configure your database and API keys:
    - PostgreSQL connection details
    - `RATE_SHEET_SERVICE_URL` for the atoloans-rate-sheets service (default `http://localhost:8002`)
-   - 700Credit API credentials
 
 ### Run
 
@@ -41,7 +40,6 @@ The API will be available at `http://127.0.0.1:8000`
 - `POST /update` - Upsert credit union rate sheet data (forwarded to atoloans-rate-sheets)
 
 ### Credit Checks
-- `POST /findback` - Submit credit check request to 700Credit
 - `POST /validate-zipcode` - Validate zipcode
 
 ### Rate Sheet Processing
@@ -87,7 +85,6 @@ and still own the table schema (`atoloan-backend/scripts/run_migrations.py`).
 - **FastAPI** - Modern async web framework
 - **PostgreSQL** - Database with asyncpg driver
 - **SQLAlchemy** - Async ORM
-- **700Credit API** - Credit check integration
 
 ## 📚 Documentation
 

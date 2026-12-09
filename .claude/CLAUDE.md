@@ -41,11 +41,7 @@ pytest tests/
 
 # Run a single test file
 cd atoloan-backend
-pytest tests/test_findback.py -v
-
-# Run bank finder tests
-cd atoloan-backend
-python test_bank_finder.py
+pytest tests/test_rate_sheets.py -v
 ```
 
 ## Architecture
@@ -54,21 +50,20 @@ python test_bank_finder.py
 
 1. **PDF Upload** (`POST /ratesheetuploader`): forwarded unchanged to the **atoloans-rate-sheets** service (`POST /rate-sheets/parse`, PDF → Claude → `CreditUnionRateSheet` JSON) via `app/integrations/rate_sheet_service.py`
 2. **Rate Sheet Save** (`POST /update`): forwarded to atoloans-rate-sheets `POST /rate-sheets/ingest` → PostgreSQL (`bank_info`, `rate_policy_items`, `loan_program_items`)
-3. **Credit Check + Bank Matching** (`POST /findback`): user data → 700Credit API (`seven_hundred.py`) → `bank_finder.py` → best rate returned alongside credit result
+3. **Credit Check + Bank Matching** (`POST /findback`): owned by the separate **atoloans-bank-finder** service (700Credit pull → bank matching → saves `users` / `loan_applications` → summary email). Not served here any more; this backend still issues the customer session cookie it checks and owns the tables it writes.
 
 ### Service Layer (`app/services/`)
 
 | File | Purpose |
 |------|---------|
 | `credit_unions.py` | SELECT and cascading DELETE for credit unions, rate policies, loan programs (upserts live in atoloans-rate-sheets) |
-| `bank_finder.py` | Matches user (zipcode, down payment, credit score) to best bank rate |
 
 ### Database Schema
 
 - `bank_info` — credit union profile, contact, geographic eligibility (`out_region_list` is a PostgreSQL array of counties/states), loan policy flags
 - `rate_policy_items` — discounts, rate adjustments, fees (linked to `bank_id`)
 - `loan_program_items` — hierarchical: programs → tiers → terms; `item_type` discriminator (`'program'`, `'tier'`, `'term'`); `rate` stored as string (e.g. `"5.25%"`)
-- `zipcode` — zipcode-to-city lookup used by bank finder
+- `zipcode` — zipcode lookup (`/validate-zipcode` here; county lookup in atoloans-bank-finder)
 - `user_table` — user management
 
 ### Key Design Patterns
@@ -82,25 +77,19 @@ python test_bank_finder.py
 PGHOST / PGPORT / PGUSER / PGPASSWORD / PGDATABASE
 DATABASE_URL          # overrides individual PG vars if set
 RATE_SHEET_SERVICE_URL  # atoloans-rate-sheets base URL (default http://localhost:8002); SERVICE_TOKEN is sent to it
-SEVENCREDIT_ENV       # "test" or "prod"
-SEVENCREDIT_ACCOUNT
-SEVENCREDIT_PASSWORD
-SEVENCREDIT_CLIENT_ID
-SEVENCREDIT_CLIENT_SECRET
 SERVICE_TOKEN         # shared with dealer-hub-backend; required (X-Service-Token) on
                       # /credit-unions, /update, /ratesheetuploader, /users. Unset = those routes 401.
 ENABLE_DOCS           # true locally to expose /docs; off by default
 APP_ENV               # dev/uat/prod from the ConfigMap; empty locally. When set, /auth/request-code
                       # refuses (503) unless TURNSTILE_SECRET_KEY is configured.
-DEALER_HUB_BASE_URL   # dealer-hub-backend, for a dealer's bank network on dealer pulls (default :8001)
 TURNSTILE_SECRET_KEY  # Cloudflare Turnstile secret (atoloan/turnstile in Secrets Manager)
 APP_PGUSER / APP_PGPASSWORD  # migrations only: least-privilege role created for the API to log in as
 ```
 
 Public routes: `/validate-zipcode`, `/hello`, `/db-check`, and customer sign-in
 `/auth/request-code` (Turnstile), `/auth/verify-code`, `/auth/logout`.
-Customer-session routes (cookie `atoloan_customer_session`): `/me`, `/findback`,
-`/me/applications/{id}/documents`. `/findback` also accepts dealer-hub's X-Service-Token.
+Customer-session routes (cookie `atoloan_customer_session`): `/me`,
+`/me/applications/{id}/documents`. The same cookie is accepted by atoloans-bank-finder's `/findback`.
 
 CORS is configured for `http://localhost:5173` and `http://localhost:5174` (Vite dev servers),
 with credentials. Cross-origin writes from any other Origin get 403 (CSRF guard in `app/main.py`).

@@ -7,7 +7,7 @@ Secret loading priority (highest → lowest):
   2. .env file              — used for local development only; silently ignored
                               when absent (e.g. inside a container)
 
-Non-secret config (PGHOST, PGPORT, PGDATABASE, SEVENCREDIT_ENV, CORS_ORIGINS)
+Non-secret config (PGHOST, PGPORT, PGDATABASE, CORS_ORIGINS)
 is supplied via the Kubernetes ConfigMap (atoloan-infra/k8s) for
 deployed environments and via the .env file locally.
 """
@@ -34,33 +34,18 @@ class Settings(BaseSettings):
     rate_sheet_service_url: str = "http://localhost:8002"
     rate_sheet_service_timeout: float = 300.0
 
-    # 700Credit
-    sevencredit_env: str = "test"
-    sevencredit_account: str = ""
-    sevencredit_password: str = ""
-    sevencredit_client_id: str = ""
-    sevencredit_client_secret: str = ""
-
     # AWS / S3 (user-uploaded documents)
     aws_region: str = "us-east-2"
     s3_bucket_name: str = ""
-
-    # AWS SES (applicant summary email)
-    ses_sender_email: str = "no-reply@atoloan.com"
 
     # CORS allowed origins (comma-separated)
     # Set via CORS_ORIGINS env var (ConfigMap) or .env for local dev
     cors_origins: str = "http://localhost:5173,http://localhost:5174"
 
     # Shared secret dealer-hub-backend sends as X-Service-Token to reach the
-    # lender-data routes. Empty = those routes refuse every request.
+    # lender-data routes, and that this backend sends on to atoloans-rate-sheets.
+    # Empty = those routes refuse every request.
     service_token: str = ""
-
-    # dealer-hub-backend, called back (with service_token) for a dealer's bank
-    # network so their pulls only match banks they work with. Local dev ports:
-    # this service owns 8001, dealer-hub-backend owns 8000 — matching
-    # dealer-hub's atoloan_backend_base_url and atoloan-dealer-ui's VITE_API_URL.
-    dealer_hub_base_url: str = "http://localhost:8000"
 
     # Cloudflare Turnstile secret. When set, /auth/request-code (the only
     # anonymous entry point) must carry a valid captcha_token.

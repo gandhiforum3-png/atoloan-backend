@@ -11,18 +11,16 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
 from app.db import create_tables, test_connection
-# Re-exported for test monkeypatching compatibility
-from app.integrations.seven_hundred import SevenHundredCreditClient  # noqa: F401
 from app.api.routers.credit_unions import router as credit_unions_router
 from app.api.routers.customer_auth import router as customer_auth_router
 from app.api.routers.customer_portal import router as customer_portal_router
 from app.api.routers.customers_admin import router as customers_admin_router
 from app.api.routers.documents import router as documents_router
-from app.api.routers.findback import router as findback_router
 from app.api.routers.health import router as health_router
 from app.api.routers.loan_applications import router as loan_applications_router
 from app.api.routers.rate_sheets import router as rate_sheets_router
 from app.api.routers.users import router as users_router
+from app.api.routers.zipcode import router as zipcode_router
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -82,7 +80,7 @@ app.include_router(customer_portal_router)
 app.include_router(customers_admin_router)
 app.include_router(credit_unions_router)
 app.include_router(rate_sheets_router)
-app.include_router(findback_router)
+app.include_router(zipcode_router)
 app.include_router(users_router)
 app.include_router(documents_router)
 app.include_router(loan_applications_router)

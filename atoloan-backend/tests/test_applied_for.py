@@ -1,4 +1,3 @@
-from app.api.routers.findback import _resolve_monthly_income
 from app.services.applied_for import build_applied_for, dti_band
 
 
@@ -62,9 +61,3 @@ def test_months_only_kept_when_in_range() -> None:
     applied = build_applied_for(payload, vehicle_type=None, vehicle_price=None, vehicle_mileage=None,
                                 down_payment=None, loan_amount=None, monthly_income=None)
     assert applied["time_at_job_months"] is None
-
-
-def test_other_monthly_income_uses_the_typed_amount() -> None:
-    assert _resolve_monthly_income({"answers": {"monthly-income": "3500"}}) == 3500.0
-    assert _resolve_monthly_income({"answers": {"monthly-income": "other"}, "otherMonthlyIncome": "2750"}) == 2750.0
-    assert _resolve_monthly_income({"answers": {"monthly-income": "other"}, "otherMonthlyIncome": ""}) is None

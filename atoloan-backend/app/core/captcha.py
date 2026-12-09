@@ -1,6 +1,6 @@
 """
 Cloudflare Turnstile check for the anonymous entry point (/auth/request-code),
-and the client-IP lookup also used by /findback.
+and the client-IP lookup.
 """
 import asyncio
 import logging
