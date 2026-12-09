@@ -1,6 +1,6 @@
 """
 Shared fixtures for integration tests.
-Loads the .env file so ANTHROPIC_API_KEY, DB credentials, etc. are available.
+Loads the .env file so DB credentials, 700Credit settings, etc. are available.
 """
 from pathlib import Path
 
@@ -17,6 +17,32 @@ import asyncio  # noqa: E402
 import pytest  # noqa: E402
 
 _SENT_CODES: dict[str, str] = {}
+
+
+async def ensure_users(conn, emails) -> list[str]:
+    """Create a minimal users row for each email that has none, and return the ones
+    created (so the test can delete exactly those). Seeding loan_applications
+    directly skips the users insert the real /findback flow does first, which
+    breaks on databases that carry a loan_applications.email → users FK."""
+    from sqlalchemy import text
+
+    created = []
+    for email in dict.fromkeys(e for e in emails if e):
+        row = await conn.execute(
+            text("INSERT INTO users (email, first_name, last_name) VALUES (:e, 'Test', 'User') "
+                 "ON CONFLICT (email) DO NOTHING RETURNING email"),
+            {"e": email},
+        )
+        if row.first():
+            created.append(email)
+    return created
+
+
+async def drop_users(conn, emails) -> None:
+    from sqlalchemy import text
+
+    if emails:
+        await conn.execute(text("DELETE FROM users WHERE email = ANY(:e)"), {"e": list(emails)})
 
 
 def db_available() -> bool:

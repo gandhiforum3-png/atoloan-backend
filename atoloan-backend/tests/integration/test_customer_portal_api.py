@@ -11,7 +11,7 @@ from sqlalchemy import delete, insert, text
 import app.db as db
 from app.main import app
 from app.models.loan_application_table import loan_applications_table as la
-from tests.integration.conftest import db_available
+from tests.integration.conftest import db_available, drop_users, ensure_users
 
 pytestmark = [
     pytest.mark.skipif(not db_available(), reason="local Postgres not reachable"),
@@ -38,8 +38,13 @@ def email(client):
             await conn.execute(delete(la).where(la.c.email.in_([address, "other-" + address])))
             await conn.execute(text("DELETE FROM customer_login_codes WHERE email = :e"), {"e": address})
             await conn.execute(text("DELETE FROM users WHERE email = :e"), {"e": address})
+            await drop_users(conn, _SEEDED_USERS)
+            _SEEDED_USERS.clear()
 
     client.portal.call(cleanup)
+
+
+_SEEDED_USERS: list[str] = []
 
 
 def _seed(client, rows):
@@ -48,6 +53,7 @@ def _seed(client, rows):
 
     async def go():
         async with db.get_engine().begin() as conn:
+            _SEEDED_USERS.extend(await ensure_users(conn, [r["email"] for r in rows]))
             return (await conn.execute(insert(la).returning(la.c.id), rows)).scalars().all()
 
     return client.portal.call(go)

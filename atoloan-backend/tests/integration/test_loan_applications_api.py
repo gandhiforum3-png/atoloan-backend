@@ -12,6 +12,7 @@ from sqlalchemy import delete, insert
 import app.db as db
 from app.main import app
 from app.models.loan_application_table import loan_applications_table as la
+from tests.integration.conftest import drop_users, ensure_users
 
 HEADERS = {"X-Service-Token": "test-service-token"}
 DEALER = f"T-{uuid.uuid4().hex[:8]}"
@@ -44,23 +45,25 @@ def client():
     db._engine = None
 
 
+_SEEDED_USERS: list[str] = []
+
+
 async def _seed():
+    rows = [
+        {"first_name": "Own", "last_name": f"App{i}", "email": f"own{i}@example.com", "dealer_id": DEALER,
+         "prequal_raw": {"token": "secret"}, "upload_token_hash": "h" * 64, "client_ip": "203.0.113.1"}
+        for i in range(3)
+    ] + [{"first_name": "Other", "last_name": "Dealer", "email": "other@example.com", "dealer_id": DEALER + "x",
+          "prequal_raw": None, "upload_token_hash": None, "client_ip": None}]
     async with db.get_engine().begin() as conn:
-        await conn.execute(
-            insert(la),
-            [
-                {"first_name": "Own", "last_name": f"App{i}", "email": f"own{i}@example.com", "dealer_id": DEALER,
-                 "prequal_raw": {"token": "secret"}, "upload_token_hash": "h" * 64, "client_ip": "203.0.113.1"}
-                for i in range(3)
-            ]
-            + [{"first_name": "Other", "last_name": "Dealer", "email": "other@example.com", "dealer_id": DEALER + "x",
-                "prequal_raw": None, "upload_token_hash": None, "client_ip": None}],
-        )
+        _SEEDED_USERS[:] = await ensure_users(conn, [r["email"] for r in rows])
+        await conn.execute(insert(la), rows)
 
 
 async def _cleanup():
     async with db.get_engine().begin() as conn:
         await conn.execute(delete(la).where(la.c.dealer_id.in_([DEALER, DEALER + "x"])))
+        await drop_users(conn, _SEEDED_USERS)
 
 
 def test_requires_service_token(client):

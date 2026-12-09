@@ -52,16 +52,15 @@ python test_bank_finder.py
 
 ### Request Flow
 
-1. **PDF Upload** (`POST /ratesheetuploader`): PDF → `rate_sheet_parser.py` (PDF sent directly to Claude, structured output into `CreditUnionRateSheet`) → parsed JSON returned
-2. **Rate Sheet Save** (`POST /update`): parsed JSON → `credit_unions.py` → PostgreSQL (`bank_info`, `rate_policy_items`, `loan_program_items`)
+1. **PDF Upload** (`POST /ratesheetuploader`): forwarded unchanged to the **atoloans-rate-sheets** service (`POST /rate-sheets/parse`, PDF → Claude → `CreditUnionRateSheet` JSON) via `app/integrations/rate_sheet_service.py`
+2. **Rate Sheet Save** (`POST /update`): forwarded to atoloans-rate-sheets `POST /rate-sheets/ingest` → PostgreSQL (`bank_info`, `rate_policy_items`, `loan_program_items`)
 3. **Credit Check + Bank Matching** (`POST /findback`): user data → 700Credit API (`seven_hundred.py`) → `bank_finder.py` → best rate returned alongside credit result
 
 ### Service Layer (`app/services/`)
 
 | File | Purpose |
 |------|---------|
-| `rate_sheet_parser.py` | Sends the PDF to Claude; structured output into `CreditUnionRateSheet` |
-| `credit_unions.py` | SELECT, UPSERT and cascading DELETE for credit unions, rate policies, loan programs |
+| `credit_unions.py` | SELECT and cascading DELETE for credit unions, rate policies, loan programs (upserts live in atoloans-rate-sheets) |
 | `bank_finder.py` | Matches user (zipcode, down payment, credit score) to best bank rate |
 
 ### Database Schema
@@ -75,15 +74,14 @@ python test_bank_finder.py
 ### Key Design Patterns
 
 - All DB access uses **async SQLAlchemy** (`AsyncEngine`, `AsyncConnection`). Connections are obtained in route handlers via `engine.begin()` and passed down to service functions — services never create their own connections.
-- Rate sheet parsing uses the async Anthropic client (`AsyncAnthropic`, streaming), so it never blocks the event loop.
-- Pydantic models in `app/models/rate_sheet.py` are plain Pydantic v2 and double as the structured-output schema for the Claude call.
+- Rate sheet parsing and ingestion are owned by the separate **atoloans-rate-sheets** repo (its own FastAPI service, port 8002 locally). This repo keeps only the `/ratesheetuploader` and `/update` pass-throughs and still owns the table schema (`scripts/run_migrations.py`).
 
 ### Configuration (`.env` in `atoloan-backend/`)
 
 ```
 PGHOST / PGPORT / PGUSER / PGPASSWORD / PGDATABASE
 DATABASE_URL          # overrides individual PG vars if set
-ANTHROPIC_API_KEY     # required for LLM rate sheet parsing
+RATE_SHEET_SERVICE_URL  # atoloans-rate-sheets base URL (default http://localhost:8002); SERVICE_TOKEN is sent to it
 SEVENCREDIT_ENV       # "test" or "prod"
 SEVENCREDIT_ACCOUNT
 SEVENCREDIT_PASSWORD

@@ -1,25 +1,22 @@
 """
-Credit union CRUD endpoints.
+Credit union read, approval and delete endpoints. Creating and updating
+lenders from rate sheets is the atoloans-rate-sheets service's job (see
+rate_sheets.py for the /update pass-through).
 """
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.dependencies import get_conn
 from app.core.security import require_service_token
-from app.models.rate_sheet import CreditUnionRateSheet
 from app.services.credit_unions import (
     delete_credit_union_and_related,
     get_all_credit_unions,
     get_bank_info,
     get_loan_programs,
     get_rate_policy,
-    upsert_bank_info,
-    upsert_loan_program_items,
-    upsert_rate_policy_items,
 )
 
 logger = logging.getLogger(__name__)
@@ -96,46 +93,3 @@ async def set_approval(bank_id: int, request: Request, conn: AsyncConnection = D
         raise HTTPException(status_code=404, detail=f"Credit union {bank_id} not found")
     logger.info("bank_id=%s approval_status -> %s", bank_id, status)
     return {"bank_id": bank_id, "name": row[0], "approval_status": status}
-
-
-# Standalone /update endpoint (upsert full rate sheet)
-update_router = APIRouter(tags=["credit-unions"], dependencies=[Depends(require_service_token)])
-
-
-@update_router.post("/update")
-async def update_rate_sheet(
-    request: Request,
-    conn: AsyncConnection = Depends(get_conn),
-) -> dict:
-    """
-    Upsert a full rate sheet payload (credit_union_info, rate_policy,
-    loan_programs, guidelines, special_programs, participation_and_funding,
-    additional_details) into the database.
-    """
-    try:
-        sheet = CreditUnionRateSheet.model_validate(await request.json())
-    except (ValidationError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail="payload is not a valid rate sheet") from exc
-    # Only fields the schema knows about reach the database
-    payload = sheet.model_dump(mode="json")
-    bank_name = (payload.get("credit_union_info") or {}).get("name") or "Unknown"
-    logger.info("update endpoint called for bank: %s", bank_name)
-
-    try:
-        bank_id = await upsert_bank_info(conn, payload)
-        rate_policy_count = await upsert_rate_policy_items(conn, bank_id, payload)
-        loan_program_count = await upsert_loan_program_items(conn, bank_id, payload)
-
-        logger.info(
-            "upserted bank_id=%s rate_policy_items=%s loan_program_items=%s",
-            bank_id, rate_policy_count, loan_program_count,
-        )
-        return {
-            "status": "success",
-            "bank_id": bank_id,
-            "rate_policy_items_count": rate_policy_count,
-            "loan_program_items_count": loan_program_count,
-        }
-    except Exception as exc:
-        logger.exception("Failed to upsert rate sheet for %s", bank_name)
-        raise HTTPException(status_code=500, detail="database upsert failed") from exc

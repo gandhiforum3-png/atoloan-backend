@@ -1,6 +1,6 @@
 """
 Credit-pull safeguards on /findback: consent, dealer attribution, customer session,
-per-applicant limit — plus approved-only lender matching and /update validation.
+per-applicant limit — plus approved-only lender matching.
 """
 from unittest.mock import AsyncMock, MagicMock
 
@@ -173,24 +173,6 @@ def test_limit_check_fails_closed_without_db(client, monkeypatch):
     monkeypatch.setattr(findback_module, "get_engine", lambda: eng)
     assert client.post("/findback", json=PAYLOAD).status_code == 503
     assert client.credit.calls == 0
-
-
-def test_update_rejects_payload_that_is_not_a_rate_sheet(client):
-    from app.core.dependencies import get_conn
-
-    async def fake_conn():
-        yield MagicMock()
-
-    main.app.dependency_overrides[get_conn] = fake_conn
-    try:
-        resp = client.post(
-            "/update",
-            json={"loan_programs": "not-a-list"},
-            headers={"X-Service-Token": "test-service-token"},
-        )
-    finally:
-        main.app.dependency_overrides.clear()
-    assert resp.status_code == 422
 
 
 def test_bank_finder_only_matches_approved_lenders():

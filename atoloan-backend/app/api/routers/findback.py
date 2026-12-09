@@ -481,7 +481,7 @@ def _resolve_vehicle_price(original_payload: dict) -> float | None:
 def _resolve_vehicle_type(original_payload: dict) -> str | None:
     """Extract the vehicle type from the raw request payload. Must match
     one of the literal values loan_program_items.vehicle_type is stored
-    as (see app/models/rate_sheet.py VehicleType) — anything else is
+    as (see VehicleType in atoloans-rate-sheets app/models/rate_sheet.py) — anything else is
     treated as unset rather than guessed at."""
     answers = original_payload.get("answers", {})
     value = answers.get("vehicle-type")

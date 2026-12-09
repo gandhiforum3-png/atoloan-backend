@@ -14,7 +14,6 @@ from app.db import create_tables, test_connection
 # Re-exported for test monkeypatching compatibility
 from app.integrations.seven_hundred import SevenHundredCreditClient  # noqa: F401
 from app.api.routers.credit_unions import router as credit_unions_router
-from app.api.routers.credit_unions import update_router
 from app.api.routers.customer_auth import router as customer_auth_router
 from app.api.routers.customer_portal import router as customer_portal_router
 from app.api.routers.customers_admin import router as customers_admin_router
@@ -82,7 +81,6 @@ app.include_router(customer_auth_router)
 app.include_router(customer_portal_router)
 app.include_router(customers_admin_router)
 app.include_router(credit_unions_router)
-app.include_router(update_router)
 app.include_router(rate_sheets_router)
 app.include_router(findback_router)
 app.include_router(users_router)

@@ -682,7 +682,7 @@ def _bank_membership_eligible(bank: dict, applicant_membership_paths: list[str])
 def _bank_max_dti(bank: dict) -> Optional[float]:
     """
     Prefer the numeric `maximum_debt_to_income_ratio_value` column
-    (populated at extraction time as of the rate_sheet_parser schema
+    (populated at extraction time as of the atoloans-rate-sheets parser schema
     optimization) over re-parsing the free-text column at query time.
     Falls back to text parsing only for rows ingested before that column
     existed, until that bank's rate sheet is re-uploaded.

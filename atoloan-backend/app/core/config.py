@@ -28,8 +28,11 @@ class Settings(BaseSettings):
     pgpassword: str = ""
     pgdatabase: str = "atoloan"
 
-    # Anthropic
-    anthropic_api_key: str = ""
+    # atoloans-rate-sheets: rate sheet parsing + ingestion, behind /ratesheetuploader
+    # and /update. Called with service_token as X-Service-Token. Parsing a long
+    # rate sheet with Claude can take a few minutes, hence the generous timeout.
+    rate_sheet_service_url: str = "http://localhost:8002"
+    rate_sheet_service_timeout: float = 300.0
 
     # 700Credit
     sevencredit_env: str = "test"
