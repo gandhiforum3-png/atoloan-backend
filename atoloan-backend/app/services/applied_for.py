@@ -5,12 +5,16 @@ show it back, plus a coarse debt-to-income band.
 The DTI *ratio* and the report's monthly debt are never stored or returned here:
 they come from the credit file, and an account holder can run a pull with someone
 else's name and address. Only a three-step band ("healthy" / "elevated" / "high")
-reaches the customer.
+reaches the customer. The credit score is treated the same way: only a four-step
+band ("building" / "fair" / "good" / "excellent") is returned, never the number.
 """
 
 # Upper bounds (inclusive) of each band, as DTI percentages
 _HEALTHY_MAX = 36
 _ELEVATED_MAX = 43
+
+# Lower bounds (inclusive) of each credit-score band, highest first
+_CREDIT_BANDS = (("excellent", 740), ("good", 670), ("fair", 580))
 
 # Answer values the wizard sends; anything else is dropped rather than stored
 _EMPLOYMENT = {"fulltime", "parttime", "tempseasonal", "selfemployed", "ssiretired", "military", "disability"}
@@ -27,6 +31,13 @@ def dti_band(dti_ratio: float | None) -> str | None:
     if dti_ratio <= _ELEVATED_MAX:
         return "elevated"
     return "high"
+
+
+def credit_band(score: int | None) -> str | None:
+    """'excellent' (740+), 'good' (670–739), 'fair' (580–669), 'building' (300–579), or None."""
+    if score is None or not 300 <= score <= 850:
+        return None
+    return next((band for band, floor in _CREDIT_BANDS if score >= floor), "building")
 
 
 def _known(value, allowed: set[str]) -> str | None:

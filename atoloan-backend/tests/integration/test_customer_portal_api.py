@@ -80,7 +80,8 @@ def test_lists_only_own_applications(client, email, sign_in):
     assert matched["documents"] == {"drivers_license": True, "paycheck": False}
     assert matched["applied_for"] == {"vehicle_type": "Used", "vehicle_price": 28000.0, "down_payment": 2800.0}
     assert matched["dti_band"] == "elevated"
-    assert apps[0]["applied_for"] is None and apps[0]["dti_band"] is None
+    assert matched["credit_band"] == "good"  # from prequal_score 712
+    assert apps[0]["applied_for"] is None and apps[0]["dti_band"] is None and apps[0]["credit_band"] is None
     assert apps[0]["status"] == "in_review"
     assert guest not in [a["id"] for a in apps] and other not in [a["id"] for a in apps]
 
@@ -89,6 +90,7 @@ def test_no_score_fields_in_response(client, email, sign_in):
     _seed(client, [{"first_name": "J", "last_name": "D", "email": email, "customer_email": email, "prequal_score": 700}])
     sign_in(client, email)
     app_row = client.get("/me/applications").json()[0]
+    assert app_row["credit_band"] == "good"
     assert not {"prequal_score", "prequal_tier", "score", "tier", "credit_score", "prequal_raw",
                 "dti_ratio", "monthly_debt"} & set(app_row)
 

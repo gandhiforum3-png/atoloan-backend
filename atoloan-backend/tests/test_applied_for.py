@@ -1,4 +1,4 @@
-from app.services.applied_for import build_applied_for, dti_band
+from app.services.applied_for import build_applied_for, credit_band, dti_band
 
 
 def test_dti_band_boundaries() -> None:
@@ -8,6 +8,19 @@ def test_dti_band_boundaries() -> None:
     assert dti_band(36) == "elevated"
     assert dti_band(43) == "elevated"
     assert dti_band(43.01) == "high"
+
+
+def test_credit_band_boundaries() -> None:
+    assert credit_band(None) is None
+    assert credit_band(0) is None and credit_band(900) is None  # not a real score
+    assert credit_band(300) == "building"
+    assert credit_band(579) == "building"
+    assert credit_band(580) == "fair"
+    assert credit_band(669) == "fair"
+    assert credit_band(670) == "good"
+    assert credit_band(739) == "good"
+    assert credit_band(740) == "excellent"
+    assert credit_band(850) == "excellent"
 
 
 def _payload(**answers):
