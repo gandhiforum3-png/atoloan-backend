@@ -55,10 +55,17 @@ async def update_profile(conn: AsyncConnection, email: str, changes: ProfileUpda
     return before, dict(after)
 
 
-async def list_customer_applications(conn: AsyncConnection, email: str) -> list[dict]:
-    """The account's own pulls (run while signed in), newest first. Offer, document
-    status, what the customer applied for and coarse DTI and credit-score bands — never
-    the credit score itself, tier, DTI ratio or the report's debt."""
+async def list_customer_applications(
+    conn: AsyncConnection, email: str, *, include_credit_bands: bool = False
+) -> list[dict]:
+    """The account's own pulls (run while signed in), newest first: offer, document
+    status and what the customer applied for — never the credit score, tier, DTI
+    ratio or the report's debt.
+
+    The coarse credit-score and DTI bands come only with include_credit_bands
+    (staff, via the admin API). A signed-in customer has proved they own an inbox,
+    not that they are the person whose credit was pulled, so their own view
+    doesn't get them until identity is verified (SSN last 4 / date of birth)."""
     rows = (
         await conn.execute(
             text("""
@@ -74,7 +81,7 @@ async def list_customer_applications(conn: AsyncConnection, email: str) -> list[
             {"e": normalize_email(email)},
         )
     ).mappings().all()
-    return [
+    apps = [
         {
             "id": row["id"],
             "created_at": row["created_at"],
@@ -85,11 +92,14 @@ async def list_customer_applications(conn: AsyncConnection, email: str) -> list[
             "program_name": row["program_name"],
             "documents": {"drivers_license": row["has_drivers_license"], "paycheck": row["has_paycheck"]},
             "applied_for": row["applied_for"],
-            "dti_band": row["dti_band"],
-            "credit_band": credit_band(row["score"]),
         }
         for row in rows
     ]
+    if include_credit_bands:
+        for app, row in zip(apps, rows):
+            app["dti_band"] = row["dti_band"]
+            app["credit_band"] = credit_band(row["score"])
+    return apps
 
 
 async def close_account(conn: AsyncConnection, email: str) -> bool:

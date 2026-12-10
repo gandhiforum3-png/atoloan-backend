@@ -91,7 +91,7 @@ async def list_customers(
 @router.get("/{customer_id}")
 async def get_customer(customer_id: int, conn: AsyncConnection = Depends(get_conn)) -> dict:
     account = await _account(conn, customer_id)
-    return {**account, "applications": await list_customer_applications(conn, account["email"])}
+    return {**account, "applications": await list_customer_applications(conn, account["email"], include_credit_bands=True)}
 
 
 @router.patch("/{customer_id}")

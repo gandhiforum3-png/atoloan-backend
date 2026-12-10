@@ -167,3 +167,29 @@ def test_never_signed_in_rows_are_not_accounts(client, prefix):
     client.portal.call(guest)
     assert client.get("/customers", params={"q": prefix}, headers=ADMIN).json()["total"] == 0
     assert client.get("/customers", params={"q": f"{prefix}-guest"}, headers=ADMIN).json()["customers"] == []
+
+
+def test_staff_see_credit_and_dti_bands(client, prefix, sign_in):
+    """The bands the customer's own /me/applications leaves out (SR-1) stay on the staff view."""
+    email = f"{prefix}@example.com"
+    sign_in(client, email)
+    client.cookies.clear()
+
+    async def seed():
+        async with db.get_engine().begin() as conn:
+            await conn.execute(
+                text("INSERT INTO loan_applications (first_name, last_name, email, customer_email, prequal_score, dti_band) "
+                     "VALUES ('J', 'D', :e, :e, 712, 'elevated')"),
+                {"e": email},
+            )
+
+    async def unseed():
+        async with db.get_engine().begin() as conn:
+            await conn.execute(text("DELETE FROM loan_applications WHERE customer_email = :e"), {"e": email})
+
+    client.portal.call(seed)
+    try:
+        apps = client.get(f"/customers/{_id(client, email)}", headers=ADMIN).json()["applications"]
+        assert [(a["credit_band"], a["dti_band"]) for a in apps] == [("good", "elevated")]
+    finally:
+        client.portal.call(unseed)
