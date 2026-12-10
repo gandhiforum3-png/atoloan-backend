@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.services.applied_for import credit_band
 from app.services.customer_auth import PROFILE_COLUMNS, normalize_email
 
 
@@ -56,13 +57,13 @@ async def update_profile(conn: AsyncConnection, email: str, changes: ProfileUpda
 
 async def list_customer_applications(conn: AsyncConnection, email: str) -> list[dict]:
     """The account's own pulls (run while signed in), newest first. Offer, document
-    status, what the customer applied for and a coarse DTI band — never the credit
-    score, tier, DTI ratio or the report's debt."""
+    status, what the customer applied for and coarse DTI and credit-score bands — never
+    the credit score itself, tier, DTI ratio or the report's debt."""
     rows = (
         await conn.execute(
             text("""
                 SELECT id, created_at, bank_id, bank_name, interest_rate, term_in_months, program_name,
-                       applied_for, dti_band,
+                       applied_for, dti_band, COALESCE(credit_score, prequal_score) AS score,
                        drivers_license_key IS NOT NULL AS has_drivers_license,
                        paycheck_key IS NOT NULL AS has_paycheck
                 FROM loan_applications
@@ -85,6 +86,7 @@ async def list_customer_applications(conn: AsyncConnection, email: str) -> list[
             "documents": {"drivers_license": row["has_drivers_license"], "paycheck": row["has_paycheck"]},
             "applied_for": row["applied_for"],
             "dti_band": row["dti_band"],
+            "credit_band": credit_band(row["score"]),
         }
         for row in rows
     ]

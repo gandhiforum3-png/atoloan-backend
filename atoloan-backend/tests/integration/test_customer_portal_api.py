@@ -11,7 +11,7 @@ from sqlalchemy import delete, insert, text
 import app.db as db
 from app.main import app
 from app.models.loan_application_table import loan_applications_table as la
-from tests.integration.conftest import db_available
+from tests.integration.conftest import db_available, drop_users, ensure_users
 
 pytestmark = [
     pytest.mark.skipif(not db_available(), reason="local Postgres not reachable"),
@@ -38,8 +38,13 @@ def email(client):
             await conn.execute(delete(la).where(la.c.email.in_([address, "other-" + address])))
             await conn.execute(text("DELETE FROM customer_login_codes WHERE email = :e"), {"e": address})
             await conn.execute(text("DELETE FROM users WHERE email = :e"), {"e": address})
+            await drop_users(conn, _SEEDED_USERS)
+            _SEEDED_USERS.clear()
 
     client.portal.call(cleanup)
+
+
+_SEEDED_USERS: list[str] = []
 
 
 def _seed(client, rows):
@@ -48,6 +53,7 @@ def _seed(client, rows):
 
     async def go():
         async with db.get_engine().begin() as conn:
+            _SEEDED_USERS.extend(await ensure_users(conn, [r["email"] for r in rows]))
             return (await conn.execute(insert(la).returning(la.c.id), rows)).scalars().all()
 
     return client.portal.call(go)
@@ -74,7 +80,8 @@ def test_lists_only_own_applications(client, email, sign_in):
     assert matched["documents"] == {"drivers_license": True, "paycheck": False}
     assert matched["applied_for"] == {"vehicle_type": "Used", "vehicle_price": 28000.0, "down_payment": 2800.0}
     assert matched["dti_band"] == "elevated"
-    assert apps[0]["applied_for"] is None and apps[0]["dti_band"] is None
+    assert matched["credit_band"] == "good"  # from prequal_score 712
+    assert apps[0]["applied_for"] is None and apps[0]["dti_band"] is None and apps[0]["credit_band"] is None
     assert apps[0]["status"] == "in_review"
     assert guest not in [a["id"] for a in apps] and other not in [a["id"] for a in apps]
 
@@ -83,6 +90,7 @@ def test_no_score_fields_in_response(client, email, sign_in):
     _seed(client, [{"first_name": "J", "last_name": "D", "email": email, "customer_email": email, "prequal_score": 700}])
     sign_in(client, email)
     app_row = client.get("/me/applications").json()[0]
+    assert app_row["credit_band"] == "good"
     assert not {"prequal_score", "prequal_tier", "score", "tier", "credit_score", "prequal_raw",
                 "dti_ratio", "monthly_debt"} & set(app_row)
 

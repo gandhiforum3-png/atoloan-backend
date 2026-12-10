@@ -240,6 +240,8 @@ _ALTER_STATEMENTS = [
     # original California-only zipcode/city/county.
     "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS applied_for JSONB",
     "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS dti_band VARCHAR(16)",
+    # Which bureau 700Credit pulled (TU / XPN / EFX) — dealers choose it in dealer-hub
+    "ALTER TABLE loan_applications ADD COLUMN IF NOT EXISTS prequal_bureau VARCHAR(8)",
     "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS state TEXT",
     "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS zip_type TEXT",
     "ALTER TABLE zipcode ADD COLUMN IF NOT EXISTS active BOOLEAN",

@@ -1,6 +1,6 @@
 # ATOLoan Backend
 
-FastAPI backend for auto loan processing with PDF rate sheet parsing, credit checks, and comprehensive credit union management.
+FastAPI backend for auto loan processing: customer accounts and sign-in, loan application records, and credit union management. Credit checks and bank matching (`POST /findback`) run in the separate [atoloans-bank-finder](https://github.com/gandhiforum3-png/atoloans-bank-finder) service, and rate sheet parsing and ingestion in [atoloans-rate-sheets](https://github.com/gandhiforum3-png/atoloans-rate-sheets).
 
 ## 🚀 Quick Start
 
@@ -20,8 +20,7 @@ pip install -r atoloan-backend/requirements.txt
 1. Copy `.env.example` to `.env` in the `atoloan-backend` directory
 2. Configure your database and API keys:
    - PostgreSQL connection details
-   - Anthropic API key for LLM parsing
-   - 700Credit API credentials
+   - `RATE_SHEET_SERVICE_URL` for the atoloans-rate-sheets service (default `http://localhost:8002`)
 
 ### Run
 
@@ -38,14 +37,13 @@ The API will be available at `http://127.0.0.1:8000`
 - `GET /credit-unions` - List all credit unions
 - `GET /credit-unions/{id}/ratesheet` - Get complete rate sheet for a credit union
 - `DELETE /credit-unions/{id}` - Delete credit union and all related data
-- `POST /update` - Upsert credit union rate sheet data
+- `POST /update` - Upsert credit union rate sheet data (forwarded to atoloans-rate-sheets)
 
 ### Credit Checks
-- `POST /findback` - Submit credit check request to 700Credit
 - `POST /validate-zipcode` - Validate zipcode
 
 ### Rate Sheet Processing
-- `POST /ratesheetuploader` - Upload PDF rate sheet for parsing
+- `POST /ratesheetuploader` - Upload PDF rate sheet for parsing (forwarded to atoloans-rate-sheets)
 
 ### General
 - `GET /hello` - Health check
@@ -63,15 +61,15 @@ The codebase uses a clean separation of concerns with dedicated service modules:
   - `get_bank_info()` - Get detailed bank information
   - `get_rate_policy()` - Get rate policies
   - `get_loan_programs()` - Get loan programs with hierarchical structure
-  - `upsert_bank_info()` - Upsert bank information
-  - `upsert_rate_policy_items()` - Upsert rate policies
-  - `upsert_loan_program_items()` - Upsert loan programs
   - `delete_credit_union_and_related()` - Delete credit union and related data
 
 ## 📋 Rate Sheet Parsing
 
-`rate_sheet_parser.py` sends the uploaded PDF straight to Claude (Opus 5.5) and gets back a validated
-`CreditUnionRateSheet` via structured outputs — there is no local PDF→markdown step.
+Parsing (PDF → Claude → `CreditUnionRateSheet`) and ingestion (upserts into `bank_info`,
+`rate_policy_items`, `loan_program_items`) live in
+[atoloans-rate-sheets](https://github.com/gandhiforum3-png/atoloans-rate-sheets). This backend's
+`/ratesheetuploader` and `/update` forward to it unchanged (`app/integrations/rate_sheet_service.py`)
+and still own the table schema (`atoloan-backend/scripts/run_migrations.py`).
 
 ## 🗄️ Database Schema
 
@@ -87,8 +85,6 @@ The codebase uses a clean separation of concerns with dedicated service modules:
 - **FastAPI** - Modern async web framework
 - **PostgreSQL** - Database with asyncpg driver
 - **SQLAlchemy** - Async ORM
-- **Anthropic Claude** - Structured data extraction directly from PDFs
-- **700Credit API** - Credit check integration
 
 ## 📚 Documentation
 

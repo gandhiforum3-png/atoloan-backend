@@ -31,6 +31,7 @@ _COLUMNS = [
     la.c.prequal_result_description,
     la.c.prequal_score,
     la.c.prequal_tier,
+    la.c.prequal_bureau,
     la.c.bank_id,
     la.c.bank_name,
     la.c.interest_rate,

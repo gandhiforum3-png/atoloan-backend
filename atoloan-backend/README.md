@@ -1,6 +1,6 @@
 # ATOLoan Backend
 
-FastAPI backend for the ATOLoan auto loan pre-qualification platform. Handles PDF rate sheet parsing, credit pre-qualification via 700Credit, bank matching, and loan application persistence.
+FastAPI backend for the ATOLoan auto loan pre-qualification platform. Handles customer sign-in and accounts, loan application records, documents and lender administration. Credit pre-qualification and bank matching (`POST /findback`) live in the separate [atoloans-bank-finder](https://github.com/gandhiforum3-png/atoloans-bank-finder) service, which uses this backend's customer session cookie and database tables. Rate sheet parsing and ingestion live in the separate [atoloans-rate-sheets](https://github.com/gandhiforum3-png/atoloans-rate-sheets) service; this backend forwards `/ratesheetuploader` and `/update` to it.
 
 ---
 
@@ -27,9 +27,8 @@ User Request
     ▼
 FastAPI (uvicorn)
     │
-    ├── POST /ratesheetuploader  → PDF → Claude (structured output) → parsed JSON
-    ├── POST /update             → parsed JSON → PostgreSQL (bank_info, rate_policy_items, loan_program_items)
-    ├── POST /findback           → 700Credit pre-qual → bank_finder → save loan_application → response
+    ├── POST /ratesheetuploader  → forwarded to atoloans-rate-sheets POST /rate-sheets/parse  (PDF → Claude → JSON)
+    ├── POST /update             → forwarded to atoloans-rate-sheets POST /rate-sheets/ingest (JSON → bank_info, rate_policy_items, loan_program_items)
     └── POST /validate-zipcode  → lookup zipcode table → { valid, city }
 
 PostgreSQL (AWS RDS in prod, local in dev)
@@ -41,7 +40,7 @@ PostgreSQL (AWS RDS in prod, local in dev)
     └── loan_applications
 ```
 
-**Tech stack:** Python 3.12 · FastAPI · async SQLAlchemy 2.0 · asyncpg · PostgreSQL 16 · Anthropic Claude · 700Credit API
+**Tech stack:** Python 3.12 · FastAPI · async SQLAlchemy 2.0 · asyncpg · PostgreSQL 16
 
 ---
 
@@ -60,8 +59,6 @@ Install these before setting up the project.
 
 | Service | Purpose | Where to get it |
 |---|---|---|
-| Anthropic | Rate sheet parsing (Claude) | console.anthropic.com |
-| 700Credit | Auto loan pre-qualification | 700credit.com (request a test account from your manager) |
 
 ---
 
@@ -117,23 +114,13 @@ PGDATABASE=atoloan
 # DATABASE_URL overrides the individual PG vars above if set
 # DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/atoloan
 
-# ── Anthropic ────────────────────────────────────────────────────────────────
-ANTHROPIC_API_KEY=sk-ant-...
-
-# ── 700Credit ────────────────────────────────────────────────────────────────
-SEVENCREDIT_ENV=test                  # "test" for dev, "prod" for production
-SEVENCREDIT_ACCOUNT=<account>
-SEVENCREDIT_PASSWORD=<password>
-SEVENCREDIT_CLIENT_ID=<client-id>     # optional
-SEVENCREDIT_CLIENT_SECRET=<secret>    # optional
+# ── Rate sheet service (atoloans-rate-sheets) ───────────────────────────────
+# /ratesheetuploader and /update forward here, sending SERVICE_TOKEN as X-Service-Token
+RATE_SHEET_SERVICE_URL=http://localhost:8002
 
 # ── CORS ─────────────────────────────────────────────────────────────────────
 # Comma-separated list of allowed origins (Vite dev server defaults shown)
 CORS_ORIGINS=http://localhost:5173,http://localhost:5174
-
-# ── Dealer hub ───────────────────────────────────────────────────────────────
-# Called back for a dealer's bank network on dealer soft pulls (dev.sh port shown)
-DEALER_HUB_BASE_URL=http://localhost:8001
 ```
 
 ### Variable reference
@@ -146,14 +133,9 @@ DEALER_HUB_BASE_URL=http://localhost:8001
 | `PGPASSWORD` | Yes | — | PostgreSQL password |
 | `PGDATABASE` | No | `atoloan` | PostgreSQL database name |
 | `DATABASE_URL` | No | — | Full connection string (overrides PG vars) |
-| `ANTHROPIC_API_KEY` | Yes* | — | Required for PDF rate sheet parsing |
-| `SEVENCREDIT_ENV` | No | `test` | `test` or `prod` |
-| `SEVENCREDIT_ACCOUNT` | Yes* | — | Required for `/findback` |
-| `SEVENCREDIT_PASSWORD` | Yes* | — | Required for `/findback` |
-| `SEVENCREDIT_CLIENT_ID` | No | — | 700Credit OAuth client ID |
-| `SEVENCREDIT_CLIENT_SECRET` | No | — | 700Credit OAuth client secret |
+| `RATE_SHEET_SERVICE_URL` | No | `http://localhost:8002` | atoloans-rate-sheets, behind `/ratesheetuploader` and `/update` |
+| `RATE_SHEET_SERVICE_TIMEOUT` | No | `300` | Seconds to wait for it (parsing takes about a minute) |
 | `CORS_ORIGINS` | No | `http://localhost:5173,...` | Comma-separated allowed origins |
-| `DEALER_HUB_BASE_URL` | No | `http://localhost:8001` | dealer-hub-backend, for a dealer's bank network. Unreachable = dealer pulls get no bank offer |
 
 *Required for the relevant feature to work; the server starts without them but those endpoints will return errors.
 
@@ -183,24 +165,22 @@ cd atoloan-backend/atoloan-backend
 pytest tests/
 
 # Unit tests only (no DB or external APIs needed)
-pytest tests/test_findback.py tests/test_loan_application.py -v
+pytest tests/ --ignore=tests/integration -v
 
 # Integration tests (require a live DB and .env)
 pytest tests/integration/ -v
 
 # Single file
-pytest tests/test_findback.py -v
+pytest tests/test_rate_sheets.py -v
 ```
 
 ### Test structure
 
 | Path | Type | Requires |
 |---|---|---|
-| `tests/test_findback.py` | Unit | Nothing |
-| `tests/test_loan_application.py` | Unit | Nothing |
-| `tests/integration/test_bank_finder*.py` | Integration | Live DB |
-| `tests/integration/test_pdf_*.py` | Integration | PDF files + services |
-| `tests/integration/test_rate_sheet_parser_*.py` | Integration | `ANTHROPIC_API_KEY` |
+| `tests/test_*.py` | Unit | Nothing |
+| `tests/integration/` | Integration | Live DB |
+| `tests/test_rate_sheets.py` | Unit | Nothing (rate sheet service mocked) |
 
 ---
 
@@ -240,9 +220,8 @@ In Kubernetes, this runs automatically as an **init container** before the API p
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/hello` | Health check |
-| `POST` | `/ratesheetuploader` | Upload a PDF rate sheet — returns parsed JSON |
-| `POST` | `/update` | Save parsed rate sheet to database |
-| `POST` | `/findback` | Run 700Credit pre-qual + bank matching |
+| `POST` | `/ratesheetuploader` | Upload a PDF rate sheet — returns parsed JSON (via atoloans-rate-sheets) |
+| `POST` | `/update` | Save parsed rate sheet to database (via atoloans-rate-sheets) |
 | `POST` | `/validate-zipcode` | Check if a zip code exists in the database |
 | `GET` | `/credit-unions` | List all credit unions |
 | `GET` | `/credit-unions/{id}` | Get a single credit union with all rate data |
@@ -266,28 +245,24 @@ atoloan-backend/              ← repo root
     │   │   └── dependencies.py           ← get_conn async DB dependency
     │   ├── api/routers/
     │   │   ├── health.py                 ← GET /hello
-    │   │   ├── rate_sheets.py            ← PDF upload + save
-    │   │   ├── credit_unions.py          ← CRUD for credit unions
-    │   │   ├── findback.py               ← 700Credit pre-qual + bank finder
+    │   │   ├── rate_sheets.py            ← /ratesheetuploader + /update pass-throughs
+    │   │   ├── credit_unions.py          ← read / approve / delete credit unions
+    │   │   ├── zipcode.py                ← POST /validate-zipcode
     │   │   ├── users.py                  ← user management
     │   │   └── documents.py              ← document upload
     │   ├── services/
-    │   │   ├── rate_sheet_parser.py      ← PDF → Claude structured extraction
-    │   │   ├── bank_finder.py            ← matches user to best bank rate
-    │   │   ├── loan_application_mutations.py ← save pre-qual results to DB
-    │   │   └── credit_unions.py          ← SELECT / UPSERT / CASCADE DELETE
+    │   │   ├── loan_application_mutations.py ← user_id derivation (migrations backfill)
+    │   │   └── credit_unions.py          ← SELECT / CASCADE DELETE
     │   ├── models/
-    │   │   ├── rate_sheet.py             ← Pydantic v2 models for parsed rate sheets
     │   │   ├── user_table.py             ← SQLAlchemy users table + shared metadata
     │   │   └── loan_application_table.py ← SQLAlchemy loan_applications table
     │   └── integrations/
-    │       └── seven_hundred.py          ← 700Credit API client
+    │       └── rate_sheet_service.py     ← atoloans-rate-sheets client
     ├── scripts/
     │   ├── run_migrations.py             ← DB migration + zipcode seed
     │   ├── us_zip_codes.csv              ← 42,788 US zip codes (zipcode seed)
     ├── tests/
-    │   ├── test_findback.py              ← unit tests
-    │   ├── test_loan_application.py      ← unit tests
+    │   ├── test_*.py                     ← unit tests
     │   └── integration/                  ← integration tests (require live services)
     ├── Dockerfile
     ├── .dockerignore
@@ -341,5 +316,3 @@ These must exist before deploying (created by Terraform in `atoloan-infra`):
 | Secret name | Keys |
 |---|---|
 | `atoloan/postgres-prod` | `PGUSER`, `PGPASSWORD`, `PGHOST`, `PGPORT`, `PGDATABASE` |
-| `atoloan/anthropic` | `ANTHROPIC_API_KEY` |
-| `atoloan/sevencredit` | `SEVENCREDIT_ACCOUNT`, `SEVENCREDIT_PASSWORD`, `SEVENCREDIT_CLIENT_ID`, `SEVENCREDIT_CLIENT_SECRET` |

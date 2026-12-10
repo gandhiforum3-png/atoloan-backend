@@ -130,7 +130,7 @@ _FIELD_TO_COLUMN = {
 
 async def _save_document_keys(*, application_id: int, uploaded_files: list) -> None:
     """Record the S3 keys on the signed-in customer's own application.
-    Never on users-by-email: /findback takes the email unverified, so keying
+    Never on users-by-email: /findback (atoloans-bank-finder) takes the email unverified, so keying
     documents by email would let anyone attach files to someone else's record."""
     keys_by_column = {
         _FIELD_TO_COLUMN[f["field"]]: f["key"] for f in uploaded_files if f["field"] in _FIELD_TO_COLUMN
