@@ -162,6 +162,23 @@ async def create_session(conn: AsyncConnection, email: str) -> str:
     return token
 
 
+async def resolve_account(conn: AsyncConnection, account_id: str) -> dict | None:
+    """The profile for a gateway token's subject (users.id), or None (unknown,
+    never signed in, or disabled): same shape as resolve_session."""
+    if not account_id.isdigit():
+        return None
+    row = (
+        await conn.execute(
+            text(f"""
+                SELECT {", ".join(PROFILE_COLUMNS)} FROM users
+                WHERE id = :i AND status = 'active' AND last_login_at IS NOT NULL
+            """),
+            {"i": int(account_id)},
+        )
+    ).mappings().first()
+    return dict(row) if row else None
+
+
 async def resolve_session(conn: AsyncConnection, token: str) -> dict | None:
     """The signed-in customer's profile, or None (unknown, revoked, expired or disabled)."""
     row = (
