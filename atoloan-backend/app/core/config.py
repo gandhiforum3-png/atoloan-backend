@@ -59,6 +59,17 @@ class Settings(BaseSettings):
     # anonymous entry point) must carry a valid captcha_token.
     turnstile_secret_key: str = ""
 
+    # Customer sign-in via the gateway (auth plan step 3). AUTH_MODE:
+    #   cookie  today's atoloan_customer_session cookie only (default)
+    #   both    the gateway's access token (X-Auth-Request-Access-Token or
+    #           Authorization: Bearer) when present, else the cookie: the switch-over
+    #   token   the gateway's access token only
+    # AUTH_ISSUER is Hydra's issuer (https://auth.atoloans.com); the token's audience
+    # must include AUTH_AUDIENCE. Both checked by atoloans-auth-client.
+    auth_mode: str = "cookie"
+    auth_issuer: str = ""
+    auth_audience: str = "atoloans-api"
+
     # Customer sign-in. CUSTOMER_AUTH_SECRET keys the HMAC of emailed codes;
     # SES_FROM_EMAIL is the verified SES sender. Both required when APP_ENV is set.
     customer_auth_secret: str = ""

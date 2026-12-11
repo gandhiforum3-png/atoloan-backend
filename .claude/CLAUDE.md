@@ -87,6 +87,10 @@ APP_ENV               # dev/uat/prod from the ConfigMap; empty locally. When set
                       # refuses (503) unless TURNSTILE_SECRET_KEY is configured.
 TURNSTILE_SECRET_KEY  # Cloudflare Turnstile secret (atoloan/turnstile in Secrets Manager)
 APP_PGUSER / APP_PGPASSWORD  # migrations only: least-privilege role created for the API to log in as
+AUTH_MODE             # cookie (default) | both | token: customer routes accept the gateway's access
+                      # token (X-Auth-Request-Access-Token / Authorization: Bearer), checked with
+                      # atoloans-auth-client (private git dependency, tag client-v0.2.0)
+AUTH_ISSUER / AUTH_AUDIENCE  # Hydra issuer (required unless cookie mode) / atoloans-api
 ```
 
 Public routes: `/validate-zipcode`, `/hello`, `/db-check`, and customer sign-in
