@@ -1,16 +1,19 @@
 """
 Read-only loan application listings for dealer-hub-backend: a dealer's own
-applications, and the all-dealers view for atoloan admins.
+applications, and the all-dealers view for atoloan admins. The dealer comes from
+their own token (X-Dealer-Access-Token), never from the caller's say-so.
 """
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.dependencies import get_conn
-from app.core.security import require_service_token
+from app.core.security import acting_dealer, own_dealer_id, require_service
 from app.models.loan_application_table import loan_applications_table as la
 
-router = APIRouter(tags=["loan-applications"], dependencies=[Depends(require_service_token)])
+router = APIRouter(tags=["loan-applications"], dependencies=[Depends(require_service("loanapplications:read"))])
+
+_ADMIN = [Depends(acting_dealer("admin"))]
 
 # What a reviewer needs — never the raw 700Credit payload, upload token hash or client IP.
 _COLUMNS = [
@@ -83,12 +86,14 @@ async def _summary(conn: AsyncConnection, dealer_id: str | None, q: str | None =
 
 
 @router.get("/dealers/{dealer_id}/loan-applications/summary")
-async def dealer_applications_summary(dealer_id: str, conn: AsyncConnection = Depends(get_conn)) -> dict:
+async def dealer_applications_summary(
+    dealer_id: str = Depends(own_dealer_id), conn: AsyncConnection = Depends(get_conn)
+) -> dict:
     """Counts over ALL of a dealer's applications (not just one page)."""
     return await _summary(conn, dealer_id)
 
 
-@router.get("/loan-applications/summary")
+@router.get("/loan-applications/summary", dependencies=_ADMIN)
 async def all_applications_summary(
     dealer_id: str | None = None,
     q: str | None = Query(None, max_length=100),
@@ -99,7 +104,7 @@ async def all_applications_summary(
 
 @router.get("/dealers/{dealer_id}/loan-applications")
 async def list_dealer_applications(
-    dealer_id: str,
+    dealer_id: str = Depends(own_dealer_id),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     conn: AsyncConnection = Depends(get_conn),
@@ -108,7 +113,7 @@ async def list_dealer_applications(
     return await _list(conn, dealer_id, limit, offset)
 
 
-@router.get("/loan-applications")
+@router.get("/loan-applications", dependencies=_ADMIN)
 async def list_all_applications(
     dealer_id: str | None = None,
     q: str | None = Query(None, max_length=100),

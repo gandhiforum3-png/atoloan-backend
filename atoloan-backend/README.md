@@ -115,17 +115,17 @@ PGDATABASE=atoloan
 # DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/atoloan
 
 # ── Rate sheet service (atoloans-rate-sheets) ───────────────────────────────
-# /ratesheetuploader and /update forward here, sending TOKEN_TO_RATE_SHEETS as X-Service-Token
+# /ratesheetuploader and /update forward here, with this backend's own service token
 RATE_SHEET_SERVICE_URL=http://localhost:8002
 
-# ── Service tokens (one per caller-to-target pair) ──────────────────────────
-# TOKEN_FROM_DEALER_HUB: what dealer-hub-backend sends here (its TOKEN_TO_BACKEND)
-# TOKEN_TO_RATE_SHEETS: sent to atoloans-rate-sheets (its TOKEN_FROM_BACKEND)
-# SERVICE_TOKEN: the old shared token, used where a pair's token is unset and
-# accepted (with a warning) until ACCEPT_SHARED_SERVICE_TOKEN=false
-TOKEN_FROM_DEALER_HUB=
-TOKEN_TO_RATE_SHEETS=
-SERVICE_TOKEN=
+# ── Tokens (atoloans-auth + Hydra) ───────────────────────────────────────────
+# AUTH_ISSUER: Hydra's issuer. Customers' tokens and other services' tokens are
+# checked against its keys; without it those routes answer 503.
+# AUTH_CLIENT_ID / AUTH_CLIENT_SECRET: this backend as a Hydra client (client
+# credentials), for its calls to atoloans-rate-sheets.
+AUTH_ISSUER=http://localhost:4444
+AUTH_CLIENT_ID=atoloan-api
+AUTH_CLIENT_SECRET=
 
 # ── CORS ─────────────────────────────────────────────────────────────────────
 # Comma-separated list of allowed origins (Vite dev server defaults shown)
@@ -318,6 +318,27 @@ kubectl logs -n atoloan-backend-prod -l app=atoloan-api -c api -f
 kubectl logs -n atoloan-backend-prod -l app=atoloan-api -c db-migrate --tail=50
 ```
 
+### Service-to-service calls
+
+Other services call this one with a 5-minute access token that Hydra issued to them (client
+credentials, audience `atoloans-api`), carrying only the route's scope; dealer-hub-backend is
+the only caller. When it acts for a dealer it also forwards the dealer's own access token in
+`X-Dealer-Access-Token`, the only source of `dealer_id` and the admin role.
+
+| Routes | Scope | Dealer token |
+|---|---|---|
+| `GET /credit-unions` | `creditunions:read` | any dealer |
+| `GET /credit-unions/{id}/ratesheet` | `creditunions:read` | admin |
+| `DELETE /credit-unions/{id}`, `POST /credit-unions/{id}/approval` | `creditunions:write` | admin |
+| `POST /ratesheetuploader`, `POST /update` | `ratesheets:upload` | any dealer |
+| `GET /dealers/{dealer_id}/loan-applications[/summary]` | `loanapplications:read` | that dealer, or an admin |
+| `GET /loan-applications[/summary]` | `loanapplications:read` | admin |
+| `/customers/*` | `customers:admin` | admin |
+| `POST /users` (no caller left) | `users:write` | — |
+
+This backend calls atoloans-rate-sheets the same way, as client `atoloan-api`
+(`ratesheets:parse` for `/ratesheetuploader`, `ratesheets:ingest` for `/update`).
+
 ### Required AWS Secrets Manager secrets
 
 These must exist before deploying (created by Terraform in `atoloan-infra`):
@@ -325,4 +346,4 @@ These must exist before deploying (created by Terraform in `atoloan-infra`):
 | Secret name | Keys |
 |---|---|
 | `atoloan/postgres-prod` | `PGUSER`, `PGPASSWORD`, `PGHOST`, `PGPORT`, `PGDATABASE` |
-| `atoloan/prod/service-tokens` | `DEALER_HUB_TO_BACKEND` (→ `TOKEN_FROM_DEALER_HUB`), `BACKEND_TO_RATE_SHEETS` (→ `TOKEN_TO_RATE_SHEETS`) |
+| (see atoloan-infra `services-prod.tf`) | this backend's Hydra client secret (→ `AUTH_CLIENT_SECRET`) |

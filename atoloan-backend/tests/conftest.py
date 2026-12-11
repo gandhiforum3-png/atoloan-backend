@@ -9,19 +9,46 @@ if str(ROOT) not in sys.path:
 import pytest
 
 
-TEST_SERVICE_TOKEN = "test-service-token"
+class FakeTokenSource:
+    """Stands in for Hydra's token endpoint on calls this service makes."""
+
+    def __init__(self):
+        self.asked, self.forgotten, self.error = [], [], None
+
+    async def headers(self, audience, scopes):
+        self.asked.append((audience, tuple(scopes)))
+        if self.error is not None:
+            raise self.error
+        return {"Authorization": f"Bearer svc:{audience}:{' '.join(sorted(scopes))}"}
+
+    def forget(self, audience, scopes):
+        self.forgotten.append((audience, tuple(scopes)))
 
 
 @pytest.fixture(autouse=True)
-def _service_token(monkeypatch):
-    """Known X-Service-Token for the routes that require one."""
-    from app.core.config import get_settings
+def service_auth(monkeypatch):
+    """Service tokens (auth plan step 4): incoming ones checked against the test
+    issuer's keys (tests/tokens.py), outgoing ones from a fake token source."""
+    from atoloans_auth_client import TokenVerifier
 
-    monkeypatch.setattr(get_settings(), "service_token", TEST_SERVICE_TOKEN)
-    # Per-caller tokens off unless a test sets them, whatever a local .env holds
-    for name in ("token_from_dealer_hub", "token_to_rate_sheets"):
-        monkeypatch.setattr(get_settings(), name, "")
-    monkeypatch.setattr(get_settings(), "accept_shared_service_token", True)
+    from app.core import security
+    from app.core.config import get_settings
+    from app.integrations import rate_sheet_service
+    from tests.tokens import ISSUER, jwks_transport
+
+    monkeypatch.setattr(get_settings(), "auth_issuer", ISSUER)
+    monkeypatch.setattr(get_settings(), "auth_jwks_url", "")
+    verifiers = {}
+
+    def verifier_for(issuer, audience, jwks_url):
+        if (issuer, audience) not in verifiers:
+            verifiers[(issuer, audience)] = TokenVerifier(issuer=issuer, audience=audience, transport=jwks_transport())
+        return verifiers[(issuer, audience)]
+
+    monkeypatch.setattr(security, "_verifier_for", verifier_for)
+    source = FakeTokenSource()
+    monkeypatch.setattr(rate_sheet_service, "token_source", lambda: source)
+    return source
 
 
 TEST_CUSTOMER = {

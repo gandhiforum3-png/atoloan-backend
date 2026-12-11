@@ -1,6 +1,6 @@
 """
-Admin customer-account routes (service token only — dealer-hub adds the admin
-check and audit log). Real accounts and access tokens against the local Postgres.
+Admin customer-account routes: dealer-hub's service token (customers:admin) and an
+admin dealer's own token; dealer-hub also writes the audit log. Real accounts and access tokens against the local Postgres.
 """
 import uuid
 
@@ -11,13 +11,14 @@ from sqlalchemy import text
 import app.db as db
 from app.main import app
 from tests.integration.conftest import db_available, sign_out
+from tests.tokens import as_dealer_hub
 
 pytestmark = [
     pytest.mark.skipif(not db_available(), reason="local Postgres not reachable"),
     pytest.mark.anonymous_customer,
 ]
 
-ADMIN = {"X-Service-Token": "test-service-token"}
+ADMIN = as_dealer_hub("customers:admin", dealer_id="DLR-ADMIN", admin=True)
 
 
 def _id(client, email):
@@ -52,6 +53,11 @@ def prefix(client):
 def test_requires_service_token(client):
     assert client.get("/customers").status_code == 401
     assert client.post("/customers/1/status", json={"status": "disabled"}).status_code == 401
+
+
+def test_requires_an_admin_dealer(client):
+    not_admin = as_dealer_hub("customers:admin", dealer_id="DLR-000004")
+    assert client.get("/customers", headers=not_admin).status_code == 403
 
 
 def test_search_and_pagination(client, prefix, sign_in):

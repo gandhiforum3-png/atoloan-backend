@@ -29,8 +29,9 @@ class Settings(BaseSettings):
     pgdatabase: str = "atoloan"
 
     # atoloans-rate-sheets: rate sheet parsing + ingestion, behind /ratesheetuploader
-    # and /update. Called with token_for_rate_sheets as X-Service-Token. Parsing a long
-    # rate sheet with Claude can take a few minutes, hence the generous timeout.
+    # and /update. Called with this service's own token from Hydra (audience
+    # atoloans-rate-sheets). Parsing a long rate sheet with Claude can take a few
+    # minutes, hence the generous timeout.
     rate_sheet_service_url: str = "http://localhost:8002"
     rate_sheet_service_timeout: float = 300.0
 
@@ -42,19 +43,6 @@ class Settings(BaseSettings):
     # Set via CORS_ORIGINS env var (ConfigMap) or .env for local dev
     cors_origins: str = "http://localhost:5173,http://localhost:5174"
 
-    # Service-to-service tokens, one per caller-to-target pair (app/core/security.py).
-    # TOKEN_FROM_DEALER_HUB: what dealer-hub-backend sends to reach the service-only
-    # routes (atoloan/<env>/dealer-hub-to-backend). TOKEN_TO_RATE_SHEETS: what this
-    # backend sends to atoloans-rate-sheets (atoloan/<env>/backend-to-rate-sheets).
-    # With neither set nor SERVICE_TOKEN, those routes refuse every request.
-    token_from_dealer_hub: str = ""
-    token_to_rate_sheets: str = ""
-    # Old shared secret, from before per-caller tokens: sent where a target's own
-    # token is unset, and accepted (with a warning) while ACCEPT_SHARED_SERVICE_TOKEN
-    # is true. Turn that off, then delete SERVICE_TOKEN, once the warnings stop.
-    service_token: str = ""
-    accept_shared_service_token: bool = True
-
     # Customers sign in at auth.<domain> (atoloans-auth + Hydra); the gateway
     # (oauth2-proxy) passes their access token as X-Auth-Request-Access-Token, or a
     # client sends Authorization: Bearer. Checked by atoloans-auth-client: issued by
@@ -62,6 +50,15 @@ class Settings(BaseSettings):
     # Without AUTH_ISSUER every customer route answers 503.
     auth_issuer: str = ""
     auth_audience: str = "atoloans-api"
+    # Service tokens (auth plan step 4, app/core/security.py). Other services call
+    # here with Hydra's tokens for audience atoloans-api; this service calls
+    # atoloans-rate-sheets as the Hydra client AUTH_CLIENT_ID with AUTH_CLIENT_SECRET
+    # (client credentials). Unset secret = rate sheet calls fail (502).
+    auth_client_id: str = "atoloan-api"
+    auth_client_secret: str = ""
+    # Only where the issuer URL isn't reachable from here (local docker setups)
+    auth_token_url: str = ""
+    auth_jwks_url: str = ""
 
     # Swagger UI / OpenAPI schema — on for local dev only
     enable_docs: bool = False
@@ -74,15 +71,6 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
-
-    @property
-    def inbound_service_tokens(self) -> dict[str, str]:
-        """Caller name -> the token it sends here."""
-        return {"dealer-hub": self.token_from_dealer_hub}
-
-    @property
-    def token_for_rate_sheets(self) -> str:
-        return self.token_to_rate_sheets or self.service_token
 
     @property
     def cors_origins_list(self) -> list[str]:

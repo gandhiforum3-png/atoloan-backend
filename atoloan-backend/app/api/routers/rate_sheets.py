@@ -9,12 +9,13 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from app.core.security import require_service_token
+from app.core.security import acting_dealer, require_service
 from app.integrations.rate_sheet_service import RateSheetServiceUnavailableError, forward
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["rate-sheets"], dependencies=[Depends(require_service_token)])
+# Any signed-in dealer may submit a rate sheet; the lender stays pending until an admin approves it
+router = APIRouter(tags=["rate-sheets"], dependencies=[Depends(require_service("ratesheets:upload")), Depends(acting_dealer())])
 
 # One 20 MB rate sheet plus multipart overhead; the service enforces the per-file limit
 MAX_UPLOAD_BYTES = 21 * 1024 * 1024

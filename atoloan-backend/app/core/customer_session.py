@@ -24,7 +24,8 @@ def token_verifier() -> TokenVerifier:
         if not settings.auth_issuer:
             logger.error("AUTH_ISSUER is not set: customer sign-in is unavailable")
             raise HTTPException(status_code=503, detail="sign-in check unavailable")
-        _verifier = TokenVerifier(issuer=settings.auth_issuer, audience=settings.auth_audience)
+        _verifier = TokenVerifier(issuer=settings.auth_issuer, audience=settings.auth_audience,
+                                  jwks_url=settings.auth_jwks_url or None)
     return _verifier
 
 
