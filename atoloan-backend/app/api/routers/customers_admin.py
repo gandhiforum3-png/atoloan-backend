@@ -15,20 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.dependencies import get_conn
 from app.core.security import require_service_token
-from app.models.customer_tables import customer_sessions_table as sessions
 from app.models.loan_application_table import loan_applications_table as la
 from app.models.user_table import user_table as users
 from app.services.customer_accounts import ProfileUpdate, close_account, list_customer_applications, update_profile
-from app.services.customer_auth import revoke_all_sessions
 
 router = APIRouter(prefix="/customers", tags=["customers-admin"], dependencies=[Depends(require_service_token)])
 
-_ACTIVE_SESSIONS = (
-    select(func.count())
-    .where(sessions.c.email == users.c.email, sessions.c.revoked_at.is_(None), sessions.c.expires_at > func.now())
-    .scalar_subquery()
-    .label("active_sessions")
-)
 _APPLICATIONS = select(func.count()).where(la.c.customer_email == users.c.email).scalar_subquery().label("applications")
 _COLUMNS = [
     users.c.id,
@@ -39,7 +31,6 @@ _COLUMNS = [
     users.c.status,
     users.c.created_at,
     users.c.last_login_at,
-    _ACTIVE_SESSIONS,
     _APPLICATIONS,
 ]
 _IS_ACCOUNT = users.c.last_login_at.is_not(None)
@@ -105,9 +96,8 @@ async def update_customer(customer_id: int, changes: ProfileUpdate, conn: AsyncC
 async def set_customer_status(customer_id: int, payload: StatusIn, conn: AsyncConnection = Depends(get_conn)) -> dict:
     account = await _account(conn, customer_id)
     await conn.execute(update(users).where(users.c.id == customer_id).values(status=payload.status))
-    if payload.status == "disabled":
-        # Signed out everywhere now, not when the 12h sessions would expire
-        await revoke_all_sessions(conn, account["email"])
+    # A disabled account is refused on its next request: every request re-reads the
+    # status (customer_session.optional_customer), and atoloans-auth refuses sign-in.
     return {"id": customer_id, "email": account["email"], "status": payload.status, "previous_status": account["status"]}
 
 

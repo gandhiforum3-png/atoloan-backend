@@ -55,31 +55,13 @@ class Settings(BaseSettings):
     service_token: str = ""
     accept_shared_service_token: bool = True
 
-    # Cloudflare Turnstile secret. When set, /auth/request-code (the only
-    # anonymous entry point) must carry a valid captcha_token.
-    turnstile_secret_key: str = ""
-
-    # Customer sign-in via the gateway (auth plan step 3). AUTH_MODE:
-    #   cookie  today's atoloan_customer_session cookie only (default)
-    #   both    the gateway's access token (X-Auth-Request-Access-Token or
-    #           Authorization: Bearer) when present, else the cookie: the switch-over
-    #   token   the gateway's access token only
-    # AUTH_ISSUER is Hydra's issuer (https://auth.atoloans.com); the token's audience
-    # must include AUTH_AUDIENCE. Both checked by atoloans-auth-client.
-    auth_mode: str = "cookie"
+    # Customers sign in at auth.<domain> (atoloans-auth + Hydra); the gateway
+    # (oauth2-proxy) passes their access token as X-Auth-Request-Access-Token, or a
+    # client sends Authorization: Bearer. Checked by atoloans-auth-client: issued by
+    # AUTH_ISSUER (https://auth.atoloans.com), audience including AUTH_AUDIENCE.
+    # Without AUTH_ISSUER every customer route answers 503.
     auth_issuer: str = ""
     auth_audience: str = "atoloans-api"
-
-    # Customer sign-in. CUSTOMER_AUTH_SECRET keys the HMAC of emailed codes;
-    # SES_FROM_EMAIL is the verified SES sender. Both required when APP_ENV is set.
-    customer_auth_secret: str = ""
-    ses_from_email: str = ""
-    # Secure session cookie; false only for local http dev
-    customer_cookie_secure: bool = True
-
-    # Deployment name from the ConfigMap (dev/uat/prod); empty = local dev.
-    # Safety checks that are optional locally (captcha) fail closed when set.
-    app_env: str = ""
 
     # Swagger UI / OpenAPI schema — on for local dev only
     enable_docs: bool = False

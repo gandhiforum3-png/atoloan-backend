@@ -12,7 +12,6 @@ from fastapi.responses import JSONResponse
 from app.core.config import get_settings
 from app.db import create_tables, test_connection
 from app.api.routers.credit_unions import router as credit_unions_router
-from app.api.routers.customer_auth import router as customer_auth_router
 from app.api.routers.customer_portal import router as customer_portal_router
 from app.api.routers.customers_admin import router as customers_admin_router
 from app.api.routers.documents import router as documents_router
@@ -51,21 +50,21 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
-    allow_credentials=True,  # customer session cookie; origins stay an explicit list
+    allow_credentials=True,  # the gateway's session cookie; origins stay an explicit list
     allow_methods=["GET", "POST", "PATCH"],
     allow_headers=["Content-Type"],
 )
 
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-_PRIVATE_PREFIXES = ("/auth/", "/me")
+_PRIVATE_PREFIXES = ("/me",)
 
 
 @app.middleware("http")
-async def customer_session_guards(request: Request, call_next):
-    """CSRF guard for the customer cookie: browsers always send Origin on
-    cross-origin writes, including form posts that skip the CORS preflight and
-    that SameSite=Lax still allows from sibling subdomains. Server-to-server
-    callers send no Origin and are unaffected. Session responses are never cached."""
+async def customer_guards(request: Request, call_next):
+    """CSRF guard, defence in depth behind the gateway's SameSite=Strict cookie:
+    browsers always send Origin on cross-origin writes, including form posts that
+    skip the CORS preflight. Server-to-server callers send no Origin and are
+    unaffected. Customer responses are never cached."""
     origin = request.headers.get("origin")
     if request.method in _UNSAFE_METHODS and origin is not None and origin not in settings.cors_origins_list:
         return JSONResponse({"detail": "cross-origin request blocked"}, status_code=403)
@@ -75,7 +74,6 @@ async def customer_session_guards(request: Request, call_next):
     return response
 
 app.include_router(health_router)
-app.include_router(customer_auth_router)
 app.include_router(customer_portal_router)
 app.include_router(customers_admin_router)
 app.include_router(credit_unions_router)
