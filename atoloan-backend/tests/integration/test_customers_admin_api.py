@@ -1,6 +1,6 @@
 """
 Admin customer-account routes (service token only — dealer-hub adds the admin
-check and audit log). Real sessions against the local Postgres.
+check and audit log). Real accounts and access tokens against the local Postgres.
 """
 import uuid
 
@@ -10,7 +10,7 @@ from sqlalchemy import text
 
 import app.db as db
 from app.main import app
-from tests.integration.conftest import db_available
+from tests.integration.conftest import db_available, sign_out
 
 pytestmark = [
     pytest.mark.skipif(not db_available(), reason="local Postgres not reachable"),
@@ -39,7 +39,7 @@ def client():
 def prefix(client):
     tag = f"adm{uuid.uuid4().hex[:8]}"
     yield tag
-    client.cookies.clear()
+    sign_out(client)
 
     async def cleanup():
         async with db.get_engine().begin() as conn:
@@ -57,7 +57,7 @@ def test_requires_service_token(client):
 def test_search_and_pagination(client, prefix, sign_in):
     for n in range(3):
         sign_in(client, f"{prefix}-{n}@example.com")
-    client.cookies.clear()
+    sign_out(client)
     client.patch(f"/customers/{_id(client, prefix + '-1@example.com')}", json={"first_name": "Rosalind"}, headers=ADMIN)
 
     everyone = client.get("/customers", params={"q": prefix}, headers=ADMIN).json()
@@ -65,9 +65,9 @@ def test_search_and_pagination(client, prefix, sign_in):
     row = everyone["customers"][0]
     assert set(row) == {
         "id", "email", "first_name", "last_name", "phone_number", "status", "created_at", "last_login_at",
-        "active_sessions", "applications",
+        "applications",
     }
-    assert row["active_sessions"] == 1 and row["applications"] == 0
+    assert row["last_login_at"] and row["applications"] == 0
 
     page = client.get("/customers", params={"q": prefix, "limit": 2, "offset": 2}, headers=ADMIN).json()
     assert page["total"] == 3 and len(page["customers"]) == 1
@@ -83,12 +83,12 @@ def test_detail_has_activity_and_applications(client, prefix, sign_in):
     customer_id = _id(client, email)
     body = client.get(f"/customers/{customer_id}", headers=ADMIN).json()
     assert body["email"] == email and body["status"] == "active"
-    assert body["last_login_at"] and body["active_sessions"] == 1
+    assert body["last_login_at"] and "active_sessions" not in body
     assert body["applications"] == []
     assert client.get("/customers/999999999", headers=ADMIN).status_code == 404
 
 
-def test_disable_revokes_sessions_immediately(client, prefix, sign_in):
+def test_disable_refuses_the_account_at_once(client, prefix, sign_in):
     email = f"{prefix}@example.com"
     sign_in(client, email)
     customer_id = _id(client, email)
@@ -97,8 +97,7 @@ def test_disable_revokes_sessions_immediately(client, prefix, sign_in):
     resp = client.post(f"/customers/{customer_id}/status", json={"status": "disabled"}, headers=ADMIN)
 
     assert resp.status_code == 200 and resp.json()["status"] == "disabled"
-    assert client.get("/me").status_code == 401
-    assert client.get(f"/customers/{customer_id}", headers=ADMIN).json()["active_sessions"] == 0
+    assert client.get("/me").status_code == 401  # the same, still unexpired, access token
 
 
 def test_enable_restores_sign_in(client, prefix, sign_in):
@@ -173,7 +172,7 @@ def test_staff_see_credit_and_dti_bands(client, prefix, sign_in):
     """The bands the customer's own /me/applications leaves out (SR-1) stay on the staff view."""
     email = f"{prefix}@example.com"
     sign_in(client, email)
-    client.cookies.clear()
+    sign_out(client)
 
     async def seed():
         async with db.get_engine().begin() as conn:
@@ -199,7 +198,7 @@ def test_support_can_correct_a_locked_name(client, prefix, sign_in):
     """Customers can't change their name after a credit check; staff (support) still can."""
     email = f"{prefix}@example.com"
     sign_in(client, email)
-    client.cookies.clear()
+    sign_out(client)
 
     async def seed():
         async with db.get_engine().begin() as conn:

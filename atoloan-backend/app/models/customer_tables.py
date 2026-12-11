@@ -1,6 +1,9 @@
 """
-Customer sign-in: one pending email code per address, and server-side sessions
-(revocable, so sign-out-everywhere and admin disable take effect at once).
+Customer sign-in tables. This service owns their schema (scripts/run_migrations.py);
+atoloans-auth issues and checks the codes in customer_login_codes.
+
+customer_sessions held the old sign-in's cookie sessions (before the gateway) and
+is no longer read or written. Kept so this release drops nothing; remove it later.
 """
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Table, func
 

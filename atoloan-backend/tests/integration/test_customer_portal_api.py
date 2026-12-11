@@ -1,6 +1,6 @@
 """
 Signed-in customer portal: own applications, profile edits, closing the
-account. Real sessions against the local Postgres (skipped when unreachable).
+account. Real accounts and access tokens against the local Postgres (skipped when unreachable).
 """
 import uuid
 
@@ -11,11 +11,11 @@ from sqlalchemy import delete, insert, text
 import app.db as db
 from app.main import app
 from app.models.loan_application_table import loan_applications_table as la
-from tests.integration.conftest import db_available, drop_users, ensure_users
+from tests.integration.conftest import db_available, drop_users, ensure_users, sign_out
 
 pytestmark = [
     pytest.mark.skipif(not db_available(), reason="local Postgres not reachable"),
-    pytest.mark.anonymous_customer,  # real sessions, not the unit-test stand-in
+    pytest.mark.anonymous_customer,  # real tokens, not the unit-test stand-in
 ]
 
 
@@ -31,7 +31,7 @@ def client():
 def email(client):
     address = f"portal-{uuid.uuid4().hex[:10]}@example.com"
     yield address
-    client.cookies.clear()
+    sign_out(client)
 
     async def cleanup():
         async with db.get_engine().begin() as conn:
@@ -96,7 +96,7 @@ def test_no_score_fields_in_response(client, email, sign_in):
 
 
 def test_applications_require_session(client):
-    client.cookies.clear()
+    sign_out(client)
     assert client.get("/me/applications").status_code == 401
 
 
@@ -130,7 +130,13 @@ def test_close_requires_matching_email(client, email, sign_in):
 def test_close_deletes_account_keeps_applications(client, email, sign_in):
     (app_id,) = _seed(client, [{"first_name": "J", "last_name": "D", "email": email, "customer_email": email}])
     sign_in(client, email)
-    client.post("/auth/request-code", json={"email": email})  # a pending code that must go too
+
+    async def pending_code():  # a code atoloans-auth sent and nobody used: it must go too
+        async with db.get_engine().begin() as conn:
+            await conn.execute(text("INSERT INTO customer_login_codes (email, code_hash, expires_at) "
+                                    "VALUES (:e, 'x', NOW() + INTERVAL '10 minutes')"), {"e": email})
+
+    client.portal.call(pending_code)
 
     resp = client.post("/me/close", json={"confirm_email": email.upper()})
 
@@ -141,10 +147,10 @@ def test_close_deletes_account_keeps_applications(client, email, sign_in):
         async with db.get_engine().connect() as conn:
             return {
                 table: await conn.scalar(text(f"SELECT COUNT(*) FROM {table} WHERE email = :e"), {"e": email})
-                for table in ("users", "customer_sessions", "customer_login_codes")
+                for table in ("users", "customer_login_codes")
             } | {"applications": await conn.scalar(text("SELECT COUNT(*) FROM loan_applications WHERE id = :i"), {"i": app_id})}
 
-    assert client.portal.call(counts) == {"users": 0, "customer_sessions": 0, "customer_login_codes": 0, "applications": 1}
+    assert client.portal.call(counts) == {"users": 0, "customer_login_codes": 0, "applications": 1}
 
 
 def test_same_email_can_sign_up_after_close(client, email, sign_in):
@@ -172,7 +178,7 @@ def test_me_reports_the_locked_name(client, email, sign_in):
         {"first_name": "Jane", "last_name": "Doe", "email": email, "customer_email": email},
     ])
     profile = sign_in(client, email).json()
-    assert profile["locked_name"] == {"first_name": "Jane", "last_name": "Doe"}  # verify-code response
+    assert profile["locked_name"] == {"first_name": "Jane", "last_name": "Doe"}
     assert client.get("/me").json()["locked_name"] == {"first_name": "Jane", "last_name": "Doe"}
 
 

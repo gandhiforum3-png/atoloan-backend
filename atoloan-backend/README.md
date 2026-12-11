@@ -1,6 +1,6 @@
 # ATOLoan Backend
 
-FastAPI backend for the ATOLoan auto loan pre-qualification platform. Handles customer sign-in and accounts, loan application records, documents and lender administration. Credit pre-qualification and bank matching (`POST /findback`) live in the separate [atoloans-bank-finder](https://github.com/gandhiforum3-png/atoloans-bank-finder) service, which uses this backend's customer session cookie and database tables. Rate sheet parsing and ingestion live in the separate [atoloans-rate-sheets](https://github.com/gandhiforum3-png/atoloans-rate-sheets) service; this backend forwards `/ratesheetuploader` and `/update` to it.
+FastAPI backend for the ATOLoan auto loan pre-qualification platform. Handles customer accounts (`/me`), loan application records, documents and lender administration. Customers sign in at `auth.<domain>` ([atoloan-auth](https://github.com/gandhiforum3-png/atoloan-auth): Hydra + atoloans-auth); the gateway (oauth2-proxy) passes their access token, which this backend checks with `atoloans-auth-client` (`AUTH_ISSUER`, `AUTH_AUDIENCE`). This backend still owns the sign-in tables' schema (`users`, `customer_login_codes`). Credit pre-qualification and bank matching (`POST /findback`) live in the separate [atoloans-bank-finder](https://github.com/gandhiforum3-png/atoloans-bank-finder) service, which checks the same tokens and uses this backend's database tables. Rate sheet parsing and ingestion live in the separate [atoloans-rate-sheets](https://github.com/gandhiforum3-png/atoloans-rate-sheets) service; this backend forwards `/ratesheetuploader` and `/update` to it.
 
 ---
 
@@ -325,3 +325,4 @@ These must exist before deploying (created by Terraform in `atoloan-infra`):
 | Secret name | Keys |
 |---|---|
 | `atoloan/postgres-prod` | `PGUSER`, `PGPASSWORD`, `PGHOST`, `PGPORT`, `PGDATABASE` |
+| `atoloan/prod/service-tokens` | `DEALER_HUB_TO_BACKEND` (→ `TOKEN_FROM_DEALER_HUB`), `BACKEND_TO_RATE_SHEETS` (→ `TOKEN_TO_RATE_SHEETS`) |

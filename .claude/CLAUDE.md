@@ -50,7 +50,7 @@ pytest tests/test_rate_sheets.py -v
 
 1. **PDF Upload** (`POST /ratesheetuploader`): forwarded unchanged to the **atoloans-rate-sheets** service (`POST /rate-sheets/parse`, PDF → Claude → `CreditUnionRateSheet` JSON) via `app/integrations/rate_sheet_service.py`
 2. **Rate Sheet Save** (`POST /update`): forwarded to atoloans-rate-sheets `POST /rate-sheets/ingest` → PostgreSQL (`bank_info`, `rate_policy_items`, `loan_program_items`)
-3. **Credit Check + Bank Matching** (`POST /findback`): owned by the separate **atoloans-bank-finder** service (700Credit pull → bank matching → saves `users` / `loan_applications` → summary email). Not served here any more; this backend still issues the customer session cookie it checks and owns the tables it writes.
+3. **Credit Check + Bank Matching** (`POST /findback`): owned by the separate **atoloans-bank-finder** service (700Credit pull → bank matching → saves `users` / `loan_applications` → summary email). Not served here any more; this backend still owns the tables it writes.
 
 ### Service Layer (`app/services/`)
 
@@ -83,20 +83,19 @@ TOKEN_TO_RATE_SHEETS  # this backend's own token for atoloans-rate-sheets
 SERVICE_TOKEN         # old shared token: sent where a pair's token is unset, accepted (with a warning)
                       # until ACCEPT_SHARED_SERVICE_TOKEN=false. None set = those routes 401.
 ENABLE_DOCS           # true locally to expose /docs; off by default
-APP_ENV               # dev/uat/prod from the ConfigMap; empty locally. When set, /auth/request-code
-                      # refuses (503) unless TURNSTILE_SECRET_KEY is configured.
-TURNSTILE_SECRET_KEY  # Cloudflare Turnstile secret (atoloan/turnstile in Secrets Manager)
 APP_PGUSER / APP_PGPASSWORD  # migrations only: least-privilege role created for the API to log in as
-AUTH_MODE             # cookie (default) | both | token: customer routes accept the gateway's access
-                      # token (X-Auth-Request-Access-Token / Authorization: Bearer), checked with
-                      # atoloans-auth-client (private git dependency, tag client-v0.2.0)
-AUTH_ISSUER / AUTH_AUDIENCE  # Hydra issuer (required unless cookie mode) / atoloans-api
+AUTH_ISSUER / AUTH_AUDIENCE  # Hydra issuer (https://auth.atoloans.com) / atoloans-api. Customer routes take
+                      # only the access token (X-Auth-Request-Access-Token from the gateway, or
+                      # Authorization: Bearer), checked with atoloans-auth-client (private git
+                      # dependency, tag client-v0.2.0). No AUTH_ISSUER = customer routes 503.
 ```
 
-Public routes: `/validate-zipcode`, `/hello`, `/db-check`, and customer sign-in
-`/auth/request-code` (Turnstile), `/auth/verify-code`, `/auth/logout`.
-Customer-session routes (cookie `atoloan_customer_session`): `/me`,
-`/me/applications/{id}/documents`. The same cookie is accepted by atoloans-bank-finder's `/findback`.
+Public routes: `/validate-zipcode`, `/hello`, `/db-check`. Customers sign in and out at
+`auth.<domain>` (atoloans-auth + Hydra, repo atoloan-auth), through the gateway on the API host
+(`/oauth2/start`, `/oauth2/sign_out`); this backend has no sign-in routes, but owns the schema of
+`users` and `customer_login_codes`, which atoloans-auth uses (`customer_sessions` is unused, left over).
+Customer routes (access token): `/me`, `/me/applications`, `/me/close`,
+`/me/applications/{id}/documents`. atoloans-bank-finder's `/findback` checks the same tokens.
 An account's credit checks are locked to the person its first signed-in pull was for
 (`locked_name` on `/me`, from `loan_applications`): the bank finder refuses any other name,
 and `PATCH /me` refuses a name change (409) — support corrects names via the admin API.
