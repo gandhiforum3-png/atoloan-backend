@@ -193,3 +193,26 @@ def test_staff_see_credit_and_dti_bands(client, prefix, sign_in):
         assert [(a["credit_band"], a["dti_band"]) for a in apps] == [("good", "elevated")]
     finally:
         client.portal.call(unseed)
+
+
+def test_support_can_correct_a_locked_name(client, prefix, sign_in):
+    """Customers can't change their name after a credit check; staff (support) still can."""
+    email = f"{prefix}@example.com"
+    sign_in(client, email)
+    client.cookies.clear()
+
+    async def seed():
+        async with db.get_engine().begin() as conn:
+            await conn.execute(text("INSERT INTO loan_applications (first_name, last_name, email, customer_email) "
+                                    "VALUES ('Jane', 'Doe', :e, :e)"), {"e": email})
+
+    async def unseed():
+        async with db.get_engine().begin() as conn:
+            await conn.execute(text("DELETE FROM loan_applications WHERE customer_email = :e"), {"e": email})
+
+    client.portal.call(seed)
+    try:
+        resp = client.patch(f"/customers/{_id(client, email)}", json={"last_name": "Smith"}, headers=ADMIN)
+        assert resp.status_code == 200
+    finally:
+        client.portal.call(unseed)

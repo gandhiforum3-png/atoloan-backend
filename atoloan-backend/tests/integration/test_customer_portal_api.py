@@ -152,3 +152,59 @@ def test_same_email_can_sign_up_after_close(client, email, sign_in):
     assert client.post("/me/close", json={"confirm_email": email}).status_code == 200
     sign_in(client, email)
     assert client.get("/me").json()["email"] == email
+
+
+# --- Name locked after the first credit check (SR-1) ---
+
+def _first_pull(client, email, first="Jane", last="Doe"):
+    _seed(client, [{"first_name": first, "last_name": last, "email": email, "customer_email": email}])
+
+
+def test_name_unlocked_before_any_credit_check(client, email, sign_in):
+    sign_in(client, email)
+    assert client.get("/me").json()["locked_name"] is None
+    assert client.patch("/me", json={"first_name": "Janet", "last_name": "Doe"}).status_code == 200
+
+
+def test_me_reports_the_locked_name(client, email, sign_in):
+    _seed(client, [  # the first pull is the lock, not a later one or a guest pull
+        {"first_name": "Guest", "last_name": "Pull", "email": email, "customer_email": None},
+        {"first_name": "Jane", "last_name": "Doe", "email": email, "customer_email": email},
+    ])
+    profile = sign_in(client, email).json()
+    assert profile["locked_name"] == {"first_name": "Jane", "last_name": "Doe"}  # verify-code response
+    assert client.get("/me").json()["locked_name"] == {"first_name": "Jane", "last_name": "Doe"}
+
+
+def test_name_cannot_change_after_a_credit_check(client, email, sign_in):
+    _first_pull(client, email)
+    sign_in(client, email)
+    assert client.patch("/me", json={"first_name": "Jane", "last_name": "Doe"}).status_code == 200
+
+    resp = client.patch("/me", json={"first_name": "John", "last_name": "Stranger"})
+    assert resp.status_code == 409
+    assert "contact support" in resp.json()["detail"]
+    assert client.patch("/me", json={"last_name": "Stranger"}).status_code == 409
+    assert client.get("/me").json()["last_name"] == "Doe"
+
+    # same person, typed differently, is not a change
+    assert client.patch("/me", json={"first_name": " jane ", "last_name": "DOE"}).status_code == 200
+
+
+def test_address_can_change_after_a_credit_check_and_is_logged(client, email, sign_in, caplog):
+    _first_pull(client, email)
+    sign_in(client, email)
+    with caplog.at_level("INFO", logger="app.services.customer_accounts"):
+        resp = client.patch("/me", json={"address": "9 New Rd", "city": "Oakland", "state": "CA", "zipcode": "94607"})
+    assert resp.status_code == 200 and resp.json()["city"] == "Oakland"
+    assert "changed its address after a credit check" in caplog.text
+    assert email not in caplog.text and "9 New Rd" not in caplog.text
+
+
+def test_lock_survives_closing_and_reopening(client, email, sign_in):
+    _first_pull(client, email)
+    sign_in(client, email)
+    assert client.post("/me/close", json={"confirm_email": email}).status_code == 200
+    sign_in(client, email)
+    assert client.get("/me").json()["locked_name"] == {"first_name": "Jane", "last_name": "Doe"}
+    assert client.patch("/me", json={"first_name": "John", "last_name": "Stranger"}).status_code == 409

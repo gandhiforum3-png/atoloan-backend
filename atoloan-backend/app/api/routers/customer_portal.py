@@ -7,7 +7,14 @@ from pydantic import BaseModel, Field
 
 from app.core.customer_session import clear_session_cookie, get_current_customer
 from app.db import get_engine
-from app.services.customer_accounts import ProfileUpdate, close_account, list_customer_applications, update_profile
+from app.services.customer_accounts import (
+    NameLocked,
+    ProfileUpdate,
+    close_account,
+    list_customer_applications,
+    update_profile,
+    with_name_lock,
+)
 from app.services.customer_auth import normalize_email
 
 router = APIRouter(tags=["customer-portal"])
@@ -25,9 +32,15 @@ async def my_applications(customer: dict = Depends(get_current_customer)) -> lis
 
 @router.patch("/me")
 async def update_me(changes: ProfileUpdate, customer: dict = Depends(get_current_customer)) -> dict:
-    async with get_engine().begin() as conn:
-        _, after = await update_profile(conn, customer["email"], changes)
-    return after
+    try:
+        async with get_engine().begin() as conn:
+            _, after = await update_profile(conn, customer["email"], changes, as_customer=True)
+            return await with_name_lock(conn, after)
+    except NameLocked as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="your name can't be changed after a credit check — contact support to correct it",
+        ) from exc
 
 
 @router.post("/me/close")

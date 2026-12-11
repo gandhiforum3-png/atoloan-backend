@@ -3,12 +3,23 @@ Customer account data shared by the customer portal (/me) and the admin API
 (/customers): the editable profile, an account's own applications, and closing
 an account.
 """
+import logging
+
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.services.applied_for import credit_band
 from app.services.customer_auth import PROFILE_COLUMNS, normalize_email
+
+logger = logging.getLogger(__name__)
+
+_NAME_FIELDS = ("first_name", "last_name")
+_ADDRESS_FIELDS = ("address", "city", "state", "zipcode")
+
+
+class NameLocked(Exception):
+    """A customer tried to change their name after a credit check."""
 
 
 class ProfileUpdate(BaseModel):
@@ -36,14 +47,59 @@ async def get_profile(conn: AsyncConnection, email: str) -> dict | None:
     return dict(row) if row else None
 
 
-async def update_profile(conn: AsyncConnection, email: str, changes: ProfileUpdate) -> tuple[dict, dict] | None:
-    """(before, after) profile, or None when there's no such account."""
+def _person_key(first_name: str | None, last_name: str | None) -> tuple[str, str]:
+    """Case- and spacing-insensitive, the same comparison atoloans-bank-finder makes."""
+    return tuple(" ".join(str(n or "").split()).lower() for n in (first_name, last_name))
+
+
+async def locked_name(conn: AsyncConnection, email: str) -> dict | None:
+    """The name this account's credit checks are locked to: the person its first
+    signed-in pull was for (atoloans-bank-finder refuses any other), or None
+    before the first pull. Read from the pulls, not the editable profile, so it
+    survives profile edits and closing and reopening the account."""
+    row = (
+        await conn.execute(
+            text("SELECT first_name, last_name FROM loan_applications "
+                 "WHERE customer_email = :e ORDER BY created_at, id LIMIT 1"),
+            {"e": normalize_email(email)},
+        )
+    ).mappings().first()
+    return dict(row) if row else None
+
+
+async def with_name_lock(conn: AsyncConnection, profile: dict | None) -> dict | None:
+    """The customer's profile plus `locked_name`, so the UI can fill the name on
+    an application from it and not let it be edited."""
+    if profile is None:
+        return None
+    return {**profile, "locked_name": await locked_name(conn, profile["email"])}
+
+
+async def update_profile(
+    conn: AsyncConnection, email: str, changes: ProfileUpdate, *, as_customer: bool = False
+) -> tuple[dict, dict] | None:
+    """(before, after) profile, or None when there's no such account.
+
+    as_customer: the account holder editing their own profile. After their first
+    credit check they can't change their name (NameLocked) — that goes through
+    support, i.e. the admin API, which edits without this check. An address
+    change is accepted (people move) but logged."""
     before = await get_profile(conn, email)
     if before is None:
         return None
     fields = changes.model_dump(exclude_unset=True, exclude_none=True)
     if not fields:
         return before, before
+    lock = await locked_name(conn, email) if as_customer else None
+    if lock:
+        new_name = _person_key(fields.get("first_name", before["first_name"]), fields.get("last_name", before["last_name"]))
+        # Resending the name already shown (profile or lock) is fine; anything else isn't
+        if new_name not in (_person_key(before["first_name"], before["last_name"]),
+                            _person_key(lock["first_name"], lock["last_name"])):
+            raise NameLocked
+        if any(name in fields and fields[name] != before[name] for name in _ADDRESS_FIELDS):
+            account_id = await conn.scalar(text("SELECT id FROM users WHERE email = :e"), {"e": normalize_email(email)})
+            logger.info("customer account id=%s changed its address after a credit check", account_id)
     # Column names come from the model's fixed field list, never from the client
     assignments = ", ".join(f"{name} = :{name}" for name in fields)
     after = (

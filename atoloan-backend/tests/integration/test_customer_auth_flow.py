@@ -152,7 +152,7 @@ def test_me_after_verify_returns_profile(client, email):
     _sign_in(client, email)
     body = client.get("/me").json()
     assert body["email"] == email
-    assert set(body) == {"email", "first_name", "last_name", "phone_number", "address", "city", "state", "zipcode"}
+    assert set(body) == {"email", "first_name", "last_name", "phone_number", "address", "city", "state", "zipcode", "locked_name"}
 
 
 def test_mixed_case_email_same_account(client, email):
