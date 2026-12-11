@@ -1,7 +1,7 @@
 # Pinned to tested versions — bump deliberately and run `pip-audit -r requirements.txt`
 fastapi==0.141.1
 uvicorn[standard]==0.52.4
-sqlalchemy==2.0.52
+sqlalchemy==2.1.10
 asyncpg==0.31.0
 requests==2.34.2
 httpx==0.28.1
