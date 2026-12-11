@@ -115,8 +115,17 @@ PGDATABASE=atoloan
 # DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/atoloan
 
 # ── Rate sheet service (atoloans-rate-sheets) ───────────────────────────────
-# /ratesheetuploader and /update forward here, sending SERVICE_TOKEN as X-Service-Token
+# /ratesheetuploader and /update forward here, sending TOKEN_TO_RATE_SHEETS as X-Service-Token
 RATE_SHEET_SERVICE_URL=http://localhost:8002
+
+# ── Service tokens (one per caller-to-target pair) ──────────────────────────
+# TOKEN_FROM_DEALER_HUB: what dealer-hub-backend sends here (its TOKEN_TO_BACKEND)
+# TOKEN_TO_RATE_SHEETS: sent to atoloans-rate-sheets (its TOKEN_FROM_BACKEND)
+# SERVICE_TOKEN: the old shared token, used where a pair's token is unset and
+# accepted (with a warning) until ACCEPT_SHARED_SERVICE_TOKEN=false
+TOKEN_FROM_DEALER_HUB=
+TOKEN_TO_RATE_SHEETS=
+SERVICE_TOKEN=
 
 # ── CORS ─────────────────────────────────────────────────────────────────────
 # Comma-separated list of allowed origins (Vite dev server defaults shown)

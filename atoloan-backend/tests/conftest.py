@@ -18,6 +18,10 @@ def _service_token(monkeypatch):
     from app.core.config import get_settings
 
     monkeypatch.setattr(get_settings(), "service_token", TEST_SERVICE_TOKEN)
+    # Per-caller tokens off unless a test sets them, whatever a local .env holds
+    for name in ("token_from_dealer_hub", "token_to_rate_sheets"):
+        monkeypatch.setattr(get_settings(), name, "")
+    monkeypatch.setattr(get_settings(), "accept_shared_service_token", True)
 
 
 TEST_CUSTOMER = {

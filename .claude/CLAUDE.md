@@ -76,9 +76,12 @@ pytest tests/test_rate_sheets.py -v
 ```
 PGHOST / PGPORT / PGUSER / PGPASSWORD / PGDATABASE
 DATABASE_URL          # overrides individual PG vars if set
-RATE_SHEET_SERVICE_URL  # atoloans-rate-sheets base URL (default http://localhost:8002); SERVICE_TOKEN is sent to it
-SERVICE_TOKEN         # shared with dealer-hub-backend; required (X-Service-Token) on
-                      # /credit-unions, /update, /ratesheetuploader, /users. Unset = those routes 401.
+RATE_SHEET_SERVICE_URL  # atoloans-rate-sheets base URL (default http://localhost:8002); TOKEN_TO_RATE_SHEETS is sent to it
+TOKEN_FROM_DEALER_HUB # dealer-hub-backend's own X-Service-Token, required on /credit-unions, /update,
+                      # /ratesheetuploader, /users, /customers, loan applications. Each call logs its caller.
+TOKEN_TO_RATE_SHEETS  # this backend's own token for atoloans-rate-sheets
+SERVICE_TOKEN         # old shared token: sent where a pair's token is unset, accepted (with a warning)
+                      # until ACCEPT_SHARED_SERVICE_TOKEN=false. None set = those routes 401.
 ENABLE_DOCS           # true locally to expose /docs; off by default
 APP_ENV               # dev/uat/prod from the ConfigMap; empty locally. When set, /auth/request-code
                       # refuses (503) unless TURNSTILE_SECRET_KEY is configured.
