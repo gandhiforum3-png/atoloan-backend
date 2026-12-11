@@ -90,6 +90,9 @@ Public routes: `/validate-zipcode`, `/hello`, `/db-check`, and customer sign-in
 `/auth/request-code` (Turnstile), `/auth/verify-code`, `/auth/logout`.
 Customer-session routes (cookie `atoloan_customer_session`): `/me`,
 `/me/applications/{id}/documents`. The same cookie is accepted by atoloans-bank-finder's `/findback`.
+An account's credit checks are locked to the person its first signed-in pull was for
+(`locked_name` on `/me`, from `loan_applications`): the bank finder refuses any other name,
+and `PATCH /me` refuses a name change (409) — support corrects names via the admin API.
 
 CORS is configured for `http://localhost:5173` and `http://localhost:5174` (Vite dev servers),
 with credentials. Cross-origin writes from any other Origin get 403 (CSRF guard in `app/main.py`).

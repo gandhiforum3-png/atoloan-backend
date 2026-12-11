@@ -19,6 +19,7 @@ from app.core.customer_session import (
 )
 from app.db import get_engine
 from app.integrations.email import send_disabled_notice, send_login_code
+from app.services.customer_accounts import with_name_lock
 from app.services.customer_auth import (
     CodeRateLimited,
     create_session,
@@ -82,7 +83,7 @@ async def verify(payload: VerifyCodeIn, response: Response) -> dict:
         result = await verify_code(conn, email, payload.code)
         if result == "ok":
             token = await create_session(conn, email)
-            profile = await resolve_session(conn, token)
+            profile = await with_name_lock(conn, await resolve_session(conn, token))
     if result == "wrong":
         raise HTTPException(status_code=400, detail="invalid code")
     if result == "expired":
@@ -105,4 +106,5 @@ async def logout(request: Request, response: Response) -> dict:
 
 @router.get("/me")
 async def me(customer: dict = Depends(get_current_customer)) -> dict:
-    return customer
+    async with get_engine().connect() as conn:
+        return await with_name_lock(conn, customer)
