@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     pgdatabase: str = "atoloan"
 
     # atoloans-rate-sheets: rate sheet parsing + ingestion, behind /ratesheetuploader
-    # and /update. Called with service_token as X-Service-Token. Parsing a long
+    # and /update. Called with token_for_rate_sheets as X-Service-Token. Parsing a long
     # rate sheet with Claude can take a few minutes, hence the generous timeout.
     rate_sheet_service_url: str = "http://localhost:8002"
     rate_sheet_service_timeout: float = 300.0
@@ -42,10 +42,18 @@ class Settings(BaseSettings):
     # Set via CORS_ORIGINS env var (ConfigMap) or .env for local dev
     cors_origins: str = "http://localhost:5173,http://localhost:5174"
 
-    # Shared secret dealer-hub-backend sends as X-Service-Token to reach the
-    # lender-data routes, and that this backend sends on to atoloans-rate-sheets.
-    # Empty = those routes refuse every request.
+    # Service-to-service tokens, one per caller-to-target pair (app/core/security.py).
+    # TOKEN_FROM_DEALER_HUB: what dealer-hub-backend sends to reach the service-only
+    # routes (atoloan/<env>/dealer-hub-to-backend). TOKEN_TO_RATE_SHEETS: what this
+    # backend sends to atoloans-rate-sheets (atoloan/<env>/backend-to-rate-sheets).
+    # With neither set nor SERVICE_TOKEN, those routes refuse every request.
+    token_from_dealer_hub: str = ""
+    token_to_rate_sheets: str = ""
+    # Old shared secret, from before per-caller tokens: sent where a target's own
+    # token is unset, and accepted (with a warning) while ACCEPT_SHARED_SERVICE_TOKEN
+    # is true. Turn that off, then delete SERVICE_TOKEN, once the warnings stop.
     service_token: str = ""
+    accept_shared_service_token: bool = True
 
     # Cloudflare Turnstile secret. When set, /auth/request-code (the only
     # anonymous entry point) must carry a valid captcha_token.
@@ -73,6 +81,15 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    @property
+    def inbound_service_tokens(self) -> dict[str, str]:
+        """Caller name -> the token it sends here."""
+        return {"dealer-hub": self.token_from_dealer_hub}
+
+    @property
+    def token_for_rate_sheets(self) -> str:
+        return self.token_to_rate_sheets or self.service_token
 
     @property
     def cors_origins_list(self) -> list[str]:

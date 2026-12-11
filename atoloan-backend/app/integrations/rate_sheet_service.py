@@ -28,7 +28,7 @@ async def forward(path: str, body: bytes, content_type: str) -> tuple[int, dict]
             response = await client.post(
                 url,
                 content=body,
-                headers={"Content-Type": content_type, "X-Service-Token": settings.service_token},
+                headers={"Content-Type": content_type, "X-Service-Token": settings.token_for_rate_sheets},
             )
     except httpx.HTTPError as exc:
         logger.exception("rate sheet service request to %s failed", path)
@@ -41,6 +41,6 @@ async def forward(path: str, body: bytes, content_type: str) -> tuple[int, dict]
         raise RateSheetServiceUnavailableError("invalid response") from exc
     if response.status_code == 401:
         # Our own credentials were refused — a deployment problem, not the caller's
-        logger.error("rate sheet service rejected atoloan-backend's SERVICE_TOKEN")
+        logger.error("rate sheet service rejected atoloan-backend's service token")
         raise RateSheetServiceUnavailableError("unauthorized")
     return response.status_code, payload
