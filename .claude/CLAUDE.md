@@ -76,19 +76,22 @@ pytest tests/test_rate_sheets.py -v
 ```
 PGHOST / PGPORT / PGUSER / PGPASSWORD / PGDATABASE
 DATABASE_URL          # overrides individual PG vars if set
-RATE_SHEET_SERVICE_URL  # atoloans-rate-sheets base URL (default http://localhost:8002); TOKEN_TO_RATE_SHEETS is sent to it
-TOKEN_FROM_DEALER_HUB # dealer-hub-backend's own X-Service-Token, required on /credit-unions, /update,
-                      # /ratesheetuploader, /users, /customers, loan applications. Each call logs its caller.
-TOKEN_TO_RATE_SHEETS  # this backend's own token for atoloans-rate-sheets
-SERVICE_TOKEN         # old shared token: sent where a pair's token is unset, accepted (with a warning)
-                      # until ACCEPT_SHARED_SERVICE_TOKEN=false. None set = those routes 401.
+RATE_SHEET_SERVICE_URL  # atoloans-rate-sheets base URL (default http://localhost:8002)
+AUTH_CLIENT_ID / AUTH_CLIENT_SECRET  # this backend as a Hydra client (atoloan-api): its service token
+                      # for atoloans-rate-sheets (client credentials). Unset secret = rate sheet calls 502.
+AUTH_TOKEN_URL / AUTH_JWKS_URL  # only where the issuer URL isn't reachable (local docker)
 ENABLE_DOCS           # true locally to expose /docs; off by default
 APP_PGUSER / APP_PGPASSWORD  # migrations only: least-privilege role created for the API to log in as
 AUTH_ISSUER / AUTH_AUDIENCE  # Hydra issuer (https://auth.atoloans.com) / atoloans-api. Customer routes take
                       # only the access token (X-Auth-Request-Access-Token from the gateway, or
                       # Authorization: Bearer), checked with atoloans-auth-client (private git
-                      # dependency, tag client-v0.2.0). No AUTH_ISSUER = customer routes 503.
+                      # dependency, tag client-v0.3.0). No AUTH_ISSUER = customer and service routes 503.
 ```
+
+Service routes (`/credit-unions`, `/update`, `/ratesheetuploader`, `/users`, `/customers`, loan
+applications) take dealer-hub's service token from Hydra (audience `atoloans-api`, one scope per
+route group) plus, when it acts for a dealer, the dealer's own token in `X-Dealer-Access-Token`:
+the only source of `dealer_id` and the admin role. Mapping in `app/core/security.py`.
 
 Public routes: `/validate-zipcode`, `/hello`, `/db-check`. Customers sign in and out at
 `auth.<domain>` (atoloans-auth + Hydra, repo atoloan-auth), through the gateway on the API host

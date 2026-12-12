@@ -1,7 +1,7 @@
 """
-Per-caller service tokens (auth plan step 1): dealer-hub-backend has its own
-token here, the backend has its own token for atoloans-rate-sheets, and the old
-shared SERVICE_TOKEN keeps working, with a warning, until it's switched off.
+Service tokens (auth plan step 4): dealer-hub calls with Hydra's token for this
+service (audience atoloans-api) carrying only the route's scope, plus the dealer's
+own token in X-Dealer-Access-Token whenever it acts for a dealer.
 """
 import logging
 
@@ -10,64 +10,84 @@ from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.main import app
-from tests.test_rate_sheets import PDF, service  # noqa: F401  (fixture)
-
-DEALER_HUB_TOKEN = "dealer-hub-own-token"
+from tests.tokens import as_dealer_hub, dealer_token, service_token
 
 
 @pytest.fixture
-def dealer_hub_token(monkeypatch):
-    monkeypatch.setattr(get_settings(), "token_from_dealer_hub", DEALER_HUB_TOKEN)
+def client():
+    return TestClient(app)
 
 
-def _credit_unions(token):
-    return TestClient(app).get("/credit-unions", headers={"X-Service-Token": token})
+def _h(service=None, dealer=None):
+    headers = {}
+    if service:
+        headers["Authorization"] = f"Bearer {service}"
+    if dealer:
+        headers["X-Dealer-Access-Token"] = dealer
+    return headers
 
 
-def test_dealer_hub_token_is_accepted_and_logged(dealer_hub_token, caplog):
+def _upload(client, headers):
+    # /ratesheetuploader with a raw body: answered here, nothing forwarded
+    return client.post("/ratesheetuploader", content=b"raw", headers={**headers, "Content-Type": "text/plain"})
+
+
+def test_dealer_hub_acting_for_a_dealer_is_accepted_and_logged(client, caplog):
+    headers = as_dealer_hub("ratesheets:upload")
     with caplog.at_level(logging.INFO, logger="app.core.security"):
-        resp = TestClient(app).post("/ratesheetuploader", content=b"raw",
-                                    headers={"X-Service-Token": DEALER_HUB_TOKEN, "Content-Type": "text/plain"})
-    assert resp.status_code == 200
+        assert _upload(client, headers).status_code == 200
     assert "service call from dealer-hub: POST /ratesheetuploader" in caplog.text
-    assert DEALER_HUB_TOKEN not in caplog.text
+    assert "acting for dealer DLR-000004" in caplog.text
+    assert headers["Authorization"][7:] not in caplog.text
 
 
-def test_shared_token_still_accepted_with_a_warning(dealer_hub_token, caplog):
-    with caplog.at_level(logging.INFO, logger="app.core.security"):
-        resp = TestClient(app).post("/ratesheetuploader", content=b"raw",
-                                    headers={"X-Service-Token": "test-service-token", "Content-Type": "text/plain"})
-    assert resp.status_code == 200
-    assert any(r.levelno == logging.WARNING and "shared SERVICE_TOKEN" in r.getMessage() for r in caplog.records)
+def test_no_token_is_a_401(client):
+    assert _upload(client, {}).status_code == 401
 
 
-def test_shared_token_refused_after_switch_over(dealer_hub_token, monkeypatch):
-    monkeypatch.setattr(get_settings(), "accept_shared_service_token", False)
-    headers = {"Content-Type": "text/plain"}
-    client = TestClient(app)
-    assert client.post("/ratesheetuploader", content=b"raw", headers={**headers, "X-Service-Token": "test-service-token"}).status_code == 401
-    assert client.post("/ratesheetuploader", content=b"raw", headers={**headers, "X-Service-Token": DEALER_HUB_TOKEN}).status_code == 200
+@pytest.mark.parametrize("auth", ["Bearer garbage", "Basic abc", "Bearer " + service_token("ratesheets:upload", aud="atoloans-bank-finder")])
+def test_garbage_or_another_audience_is_a_401(client, auth):
+    assert _upload(client, {"Authorization": auth, "X-Dealer-Access-Token": dealer_token()}).status_code == 401
 
 
-@pytest.mark.parametrize("token", ["", "wrong", "dealer-hub-own-tokenX", "ünïcode"])
-def test_unknown_tokens_are_refused(dealer_hub_token, token):
-    assert TestClient(app).post("/ratesheetuploader", content=b"raw",
-                                headers={"X-Service-Token": token.encode(), "Content-Type": "text/plain"}).status_code == 401
+@pytest.mark.parametrize("token", [
+    service_token("creditunions:read"),                                # another scope
+    service_token("ratesheets:upload", client="bank-finder"),          # another service
+    dealer_token(aud="atoloans-api", scp=["ratesheets:upload"]),       # a person's token, even with the scope
+])
+def test_wrong_caller_or_scope_is_a_403(client, token):
+    assert _upload(client, _h(token, dealer_token())).status_code == 403
 
 
-def test_unset_tokens_never_match_an_empty_header(monkeypatch):
-    monkeypatch.setattr(get_settings(), "service_token", "")
-    assert _credit_unions("").status_code == 401
+def test_the_dealer_token_is_required_and_checked(client):
+    service = service_token("ratesheets:upload")
+    assert _upload(client, _h(service)).status_code == 401
+    assert _upload(client, _h(service, "garbage")).status_code == 401
+    assert _upload(client, _h(service, dealer_token(aud="atoloans-api"))).status_code == 401   # not for the dealer API
+    assert _upload(client, _h(service, service_token("ratesheets:upload", aud="atoloans-dealer-api"))).status_code == 401
 
 
-def test_rate_sheets_get_the_backends_own_token(service, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(get_settings(), "token_to_rate_sheets", "backend-to-rate-sheets")
-    TestClient(app).post("/ratesheetuploader", files={"file": ("cu.pdf", PDF, "application/pdf")},
-                         headers={"X-Service-Token": "test-service-token"})
-    assert service["requests"][0].headers["X-Service-Token"] == "backend-to-rate-sheets"
+def test_admin_only_routes_need_an_admin_dealer(client):
+    for method, path, scope in [("get", "/credit-unions/1/ratesheet", "creditunions:read"),
+                                ("delete", "/credit-unions/1", "creditunions:write"),
+                                ("get", "/customers", "customers:admin"),
+                                ("get", "/loan-applications", "loanapplications:read"),
+                                ("get", "/loan-applications/summary", "loanapplications:read")]:
+        assert getattr(client, method)(path, headers=as_dealer_hub(scope)).status_code == 403, path
 
 
-def test_rate_sheets_fall_back_to_the_shared_token(service):  # noqa: F811
-    TestClient(app).post("/ratesheetuploader", files={"file": ("cu.pdf", PDF, "application/pdf")},
-                         headers={"X-Service-Token": "test-service-token"})
-    assert service["requests"][0].headers["X-Service-Token"] == "test-service-token"
+def test_a_dealer_only_sees_their_own_applications(client):
+    other = as_dealer_hub("loanapplications:read", dealer_id="DLR-000004")
+    assert client.get("/dealers/DLR-000005/loan-applications", headers=other).status_code == 403
+    assert client.get("/dealers/DLR-000005/loan-applications/summary", headers=other).status_code == 403
+
+
+def test_users_route_takes_only_its_scope(client):
+    body = {"email": "x@example.com"}
+    assert client.post("/users", json=body, headers=_h(service_token("creditunions:read"))).status_code == 403
+    assert client.post("/users", json=body).status_code == 401
+
+
+def test_no_issuer_means_503(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "auth_issuer", "")
+    assert _upload(client, as_dealer_hub("ratesheets:upload")).status_code == 503

@@ -1,6 +1,7 @@
 """
-Customer accounts for atoloan admins. Service token only: dealer-hub-backend
-enforces admin rights and writes the audit log before calling these.
+Customer accounts for atoloan admins: dealer-hub-backend's service token (scope
+customers:admin) and the admin dealer's own token (X-Dealer-Access-Token, role
+admin). dealer-hub also writes the audit log before calling these.
 
 An account is a users row that has signed in at least once — older guest and
 dealer-entered rows never proved they own the email. Accounts are addressed by
@@ -14,12 +15,16 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.dependencies import get_conn
-from app.core.security import require_service_token
+from app.core.security import acting_dealer, require_service
 from app.models.loan_application_table import loan_applications_table as la
 from app.models.user_table import user_table as users
 from app.services.customer_accounts import ProfileUpdate, close_account, list_customer_applications, update_profile
 
-router = APIRouter(prefix="/customers", tags=["customers-admin"], dependencies=[Depends(require_service_token)])
+router = APIRouter(
+    prefix="/customers",
+    tags=["customers-admin"],
+    dependencies=[Depends(require_service("customers:admin")), Depends(acting_dealer("admin"))],
+)
 
 _APPLICATIONS = select(func.count()).where(la.c.customer_email == users.c.email).scalar_subquery().label("applications")
 _COLUMNS = [

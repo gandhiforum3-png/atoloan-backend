@@ -13,9 +13,11 @@ import app.db as db
 from app.main import app
 from app.models.loan_application_table import loan_applications_table as la
 from tests.integration.conftest import drop_users, ensure_users
+from tests.tokens import as_dealer_hub
 
-HEADERS = {"X-Service-Token": "test-service-token"}
 DEALER = f"T-{uuid.uuid4().hex[:8]}"
+HEADERS = as_dealer_hub("loanapplications:read", dealer_id=DEALER)  # the dealer themselves
+ADMIN = as_dealer_hub("loanapplications:read", dealer_id="DLR-ADMIN", admin=True)
 
 
 def _db_available() -> bool:
@@ -71,6 +73,15 @@ def test_requires_service_token(client):
     assert client.get("/loan-applications").status_code == 401
 
 
+def test_a_dealer_cant_list_another_dealers_applications(client):
+    assert client.get(f"/dealers/{DEALER}x/loan-applications", headers=HEADERS).status_code == 403
+    assert client.get(f"/loan-applications?dealer_id={DEALER}x", headers=HEADERS).status_code == 403  # admin view
+
+
+def test_an_admin_may_list_any_dealer(client):
+    assert client.get(f"/dealers/{DEALER}x/loan-applications", headers=ADMIN).json()["total"] == 1
+
+
 def test_dealer_sees_only_their_applications(client):
     body = client.get(f"/dealers/{DEALER}/loan-applications", headers=HEADERS).json()
     assert body["total"] == 3
@@ -89,7 +100,7 @@ def test_pagination(client):
 
 
 def test_admin_listing_filters_by_dealer(client):
-    body = client.get(f"/loan-applications?dealer_id={DEALER}x", headers=HEADERS).json()
+    body = client.get(f"/loan-applications?dealer_id={DEALER}x", headers=ADMIN).json()
     assert body["total"] == 1
     assert body["applications"][0]["first_name"] == "Other"
 
@@ -97,16 +108,16 @@ def test_admin_listing_filters_by_dealer(client):
 def test_summary_counts_all_rows_not_one_page(client):
     body = client.get(f"/dealers/{DEALER}/loan-applications/summary", headers=HEADERS).json()
     assert body == {"total": 3, "matched": 0, "unmatched": 3, "last_7_days": 3}
-    assert client.get(f"/loan-applications/summary?dealer_id={DEALER}x", headers=HEADERS).json()["total"] == 1
+    assert client.get(f"/loan-applications/summary?dealer_id={DEALER}x", headers=ADMIN).json()["total"] == 1
 
 
 def test_admin_customer_search(client):
     def total(q):
-        return client.get("/loan-applications", params={"q": q, "dealer_id": DEALER}, headers=HEADERS).json()["total"]
+        return client.get("/loan-applications", params={"q": q, "dealer_id": DEALER}, headers=ADMIN).json()["total"]
 
     assert total("own1@EXAMPLE") == 1  # email, case-insensitive
     assert total("Own App2") == 1  # full name
     assert total("app") == 3  # partial last name
     assert total("own_") == 0  # _ is literal, not a one-char wildcard (would match own0..own2)
-    summary = client.get("/loan-applications/summary", params={"q": "own0", "dealer_id": DEALER}, headers=HEADERS).json()
+    summary = client.get("/loan-applications/summary", params={"q": "own0", "dealer_id": DEALER}, headers=ADMIN).json()
     assert summary["total"] == 1

@@ -10,7 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.dependencies import get_conn
-from app.core.security import require_service_token
+from app.core.security import acting_dealer, require_service
 from app.services.credit_unions import (
     delete_credit_union_and_related,
     get_all_credit_unions,
@@ -21,21 +21,21 @@ from app.services.credit_unions import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(
-    prefix="/credit-unions",
-    tags=["credit-unions"],
-    dependencies=[Depends(require_service_token)],
-)
+router = APIRouter(prefix="/credit-unions", tags=["credit-unions"])
+
+_READ = [Depends(require_service("creditunions:read")), Depends(acting_dealer())]
+_READ_ADMIN = [Depends(require_service("creditunions:read")), Depends(acting_dealer("admin"))]
+_WRITE_ADMIN = [Depends(require_service("creditunions:write")), Depends(acting_dealer("admin"))]
 
 
-@router.get("")
+@router.get("", dependencies=_READ)
 async def list_credit_unions(conn: AsyncConnection = Depends(get_conn)) -> dict:
     """Return all credit unions (id + name)."""
     credit_unions = await get_all_credit_unions(conn)
     return {"status": "success", "credit_unions": credit_unions, "count": len(credit_unions)}
 
 
-@router.get("/{bank_id}/ratesheet")
+@router.get("/{bank_id}/ratesheet", dependencies=_READ_ADMIN)
 async def get_ratesheet(bank_id: int, conn: AsyncConnection = Depends(get_conn)) -> dict:
     """Return a complete rate sheet for a single credit union."""
     bank_info_data = await get_bank_info(conn, bank_id)
@@ -57,7 +57,7 @@ async def get_ratesheet(bank_id: int, conn: AsyncConnection = Depends(get_conn))
     }
 
 
-@router.delete("/{bank_id}")
+@router.delete("/{bank_id}", dependencies=_WRITE_ADMIN)
 async def delete_credit_union(bank_id: int, conn: AsyncConnection = Depends(get_conn)) -> dict:
     """Delete a credit union and all its related data."""
     try:
@@ -75,7 +75,7 @@ async def delete_credit_union(bank_id: int, conn: AsyncConnection = Depends(get_
     }
 
 
-@router.post("/{bank_id}/approval")
+@router.post("/{bank_id}/approval", dependencies=_WRITE_ADMIN)
 async def set_approval(bank_id: int, request: Request, conn: AsyncConnection = Depends(get_conn)) -> dict:
     """Approve (or send back to pending) a lender. Only approved lenders are
     offered to customers by the bank finder."""

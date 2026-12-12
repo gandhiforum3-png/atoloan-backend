@@ -7,14 +7,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import insert
 from sqlalchemy.exc import IntegrityError
 
-from app.core.security import require_service_token
+from app.core.security import require_service
 from app.db import get_engine
 from app.models.user_create import UserCreate
 from app.models.user_table import user_table
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/users", tags=["users"], dependencies=[Depends(require_service_token)])
+# Nothing calls this any more (dealer-hub, bank-finder and the UIs don't); kept until removed on purpose
+router = APIRouter(prefix="/users", tags=["users"], dependencies=[Depends(require_service("users:write"))])
 
 
 @router.post("")
