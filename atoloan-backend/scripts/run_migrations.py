@@ -173,6 +173,64 @@ _CREATE_STATEMENTS = [
     """,
 ]
 
+# atoloans-auth's tables (auth plan step 5b): the dealer passkey second factor and dealer
+# password reset. atoloans-auth reads and writes them; their schema lives here with the
+# rest of the shared database's. `subject` is the token subject (a dealer user, USR-…).
+_AUTH_STATEMENTS = [
+    """
+    CREATE TABLE IF NOT EXISTS auth_passkeys (
+        id            BIGSERIAL PRIMARY KEY,
+        subject       TEXT NOT NULL,
+        credential_id BYTEA NOT NULL UNIQUE,
+        public_key    BYTEA NOT NULL,
+        sign_count    BIGINT NOT NULL DEFAULT 0,
+        transports    TEXT[],
+        aaguid        TEXT,
+        name          TEXT,
+        created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_used_at  TIMESTAMPTZ
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS ix_auth_passkeys_subject ON auth_passkeys (subject)",
+    # When a dealer user without a passkey must have set one up (a 14-day grace from first sight)
+    """
+    CREATE TABLE IF NOT EXISTS auth_second_factor (
+        subject         TEXT PRIMARY KEY,
+        enroll_deadline TIMESTAMPTZ NOT NULL,
+        created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    """,
+    # Short-lived ceremony state, bound to a Hydra login challenge: WebAuthn challenges and
+    # the emailed code that must precede a passkey registration
+    """
+    CREATE TABLE IF NOT EXISTS auth_challenges (
+        id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        subject         TEXT NOT NULL,
+        purpose         TEXT NOT NULL CHECK (purpose IN ('passkey_register', 'passkey_login', 'enroll_code')),
+        challenge       BYTEA,
+        code_hash       BYTEA,
+        attempts        INTEGER NOT NULL DEFAULT 0,
+        login_challenge TEXT,
+        expires_at      TIMESTAMPTZ NOT NULL,
+        created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS ix_auth_challenges_subject_purpose ON auth_challenges (subject, purpose)",
+    # Password-reset links: only the token's hash is stored; single use, 30 minutes
+    """
+    CREATE TABLE IF NOT EXISTS auth_password_resets (
+        token_hash   BYTEA PRIMARY KEY,
+        subject      TEXT NOT NULL,
+        email        TEXT NOT NULL,
+        expires_at   TIMESTAMPTZ NOT NULL,
+        used_at      TIMESTAMPTZ,
+        requested_ip TEXT,
+        created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS ix_auth_password_resets_email ON auth_password_resets (email, created_at)",
+]
+
 # Additive ALTER TABLE statements — add a line here whenever a column is
 # added to an already-existing table.
 _ALTER_STATEMENTS = [
@@ -272,6 +330,11 @@ async def run() -> None:
         await conn.run_sync(metadata.create_all)
         logger.info("Metadata tables OK")
 
+        # Step 2b: atoloans-auth's tables
+        for stmt in _AUTH_STATEMENTS:
+            await conn.execute(text(stmt))
+        logger.info("atoloans-auth tables OK")
+
         # Step 3: additive column migrations on existing tables
         for stmt in _ALTER_STATEMENTS:
             logger.info("Executing: %s", stmt.strip())
@@ -286,7 +349,7 @@ async def run() -> None:
         # Step 6: the API's own role — after all tables exist so the grants cover them
         await _ensure_app_role(conn)
 
-    logger.info("All migrations complete — 8 tables ready.")
+    logger.info("All migrations complete.")
 
 
 async def _ensure_app_role(conn) -> None:
