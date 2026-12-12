@@ -322,18 +322,20 @@ kubectl logs -n atoloan-backend-prod -l app=atoloan-api -c db-migrate --tail=50
 
 Other services call this one with a 5-minute access token that Hydra issued to them (client
 credentials, audience `atoloans-api`), carrying only the route's scope; dealer-hub-backend is
-the only caller. When it acts for a dealer it also forwards the dealer's own access token in
-`X-Dealer-Access-Token`, the only source of `dealer_id` and the admin role.
+the only caller. It also forwards the person it acts for: a dealer's own access token in
+`X-Dealer-Access-Token` (the only source of `dealer_id`), or, on its staff-only `/admin`
+routes, an Atoloan staff member's in `X-Staff-Access-Token` (auth plan step 5c: `typ` staff,
+audience `atoloans-admin-api`). The old `admin` dealer role grants nothing.
 
-| Routes | Scope | Dealer token |
+| Routes | Scope | Acting for |
 |---|---|---|
-| `GET /credit-unions` | `creditunions:read` | any dealer |
-| `GET /credit-unions/{id}/ratesheet` | `creditunions:read` | admin |
-| `DELETE /credit-unions/{id}`, `POST /credit-unions/{id}/approval` | `creditunions:write` | admin |
-| `POST /ratesheetuploader`, `POST /update` | `ratesheets:upload` | any dealer |
-| `GET /dealers/{dealer_id}/loan-applications[/summary]` | `loanapplications:read` | that dealer, or an admin |
-| `GET /loan-applications[/summary]` | `loanapplications:read` | admin |
-| `/customers/*` | `customers:admin` | admin |
+| `GET /credit-unions` | `creditunions:read` | a dealer or staff |
+| `GET /credit-unions/{id}/ratesheet` | `creditunions:read` | staff |
+| `DELETE /credit-unions/{id}`, `POST /credit-unions/{id}/approval` | `creditunions:write` | staff |
+| `POST /ratesheetuploader`, `POST /update` | `ratesheets:upload` | a dealer |
+| `GET /dealers/{dealer_id}/loan-applications[/summary]` | `loanapplications:read` | that dealer |
+| `GET /loan-applications[/summary]` | `loanapplications:read` | staff |
+| `/customers/*` | `customers:admin` | staff |
 | `POST /users` (no caller left) | `users:write` | — |
 
 This backend calls atoloans-rate-sheets the same way, as client `atoloan-api`

@@ -10,7 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.dependencies import get_conn
-from app.core.security import acting_dealer, require_service
+from app.core.security import acting_dealer_or_staff, acting_staff, require_service
 from app.services.credit_unions import (
     delete_credit_union_and_related,
     get_all_credit_unions,
@@ -23,9 +23,11 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/credit-unions", tags=["credit-unions"])
 
-_READ = [Depends(require_service("creditunions:read")), Depends(acting_dealer())]
-_READ_ADMIN = [Depends(require_service("creditunions:read")), Depends(acting_dealer("admin"))]
-_WRITE_ADMIN = [Depends(require_service("creditunions:write")), Depends(acting_dealer("admin"))]
+# Dealers (their bank network) and staff (lender review) both list credit unions; only
+# staff see a full rate sheet or approve and delete (auth plan step 5c)
+_READ = [Depends(require_service("creditunions:read")), Depends(acting_dealer_or_staff)]
+_READ_ADMIN = [Depends(require_service("creditunions:read")), Depends(acting_staff)]
+_WRITE_ADMIN = [Depends(require_service("creditunions:write")), Depends(acting_staff)]
 
 
 @router.get("", dependencies=_READ)

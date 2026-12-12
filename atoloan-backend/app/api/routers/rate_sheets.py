@@ -15,7 +15,7 @@ from app.integrations.rate_sheet_service import RateSheetServiceUnavailableError
 logger = logging.getLogger(__name__)
 
 # Any signed-in dealer may submit a rate sheet; the lender stays pending until an admin approves it
-router = APIRouter(tags=["rate-sheets"], dependencies=[Depends(require_service("ratesheets:upload")), Depends(acting_dealer())])
+router = APIRouter(tags=["rate-sheets"], dependencies=[Depends(require_service("ratesheets:upload")), Depends(acting_dealer)])
 
 # One 20 MB rate sheet plus multipart overhead; the service enforces the per-file limit
 MAX_UPLOAD_BYTES = 21 * 1024 * 1024

@@ -90,8 +90,11 @@ AUTH_ISSUER / AUTH_AUDIENCE  # Hydra issuer (https://auth.atoloans.com) / atoloa
 
 Service routes (`/credit-unions`, `/update`, `/ratesheetuploader`, `/users`, `/customers`, loan
 applications) take dealer-hub's service token from Hydra (audience `atoloans-api`, one scope per
-route group) plus, when it acts for a dealer, the dealer's own token in `X-Dealer-Access-Token`:
-the only source of `dealer_id` and the admin role. Mapping in `app/core/security.py`.
+route group) plus the person it acts for: a dealer's own token in `X-Dealer-Access-Token` (the
+only source of `dealer_id`), or an Atoloan staff member's in `X-Staff-Access-Token` on the
+staff-only routes (step 5c; the old admin dealer role grants nothing). Mapping in
+`app/core/security.py`. atoloans-auth's tables (`auth_*`: passkeys, staff accounts, invites)
+are created by `scripts/run_migrations.py` too.
 
 Public routes: `/validate-zipcode`, `/hello`, `/db-check`. Customers sign in and out at
 `auth.<domain>` (atoloans-auth + Hydra, repo atoloan-auth), through the gateway on the API host

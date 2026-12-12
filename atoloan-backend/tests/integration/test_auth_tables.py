@@ -39,6 +39,8 @@ EXPECTED = {
     "auth_challenges": {"id", "subject", "purpose", "challenge", "code_hash", "attempts", "login_challenge",
                         "expires_at", "created_at"},
     "auth_password_resets": {"token_hash", "subject", "email", "expires_at", "used_at", "requested_ip", "created_at"},
+    "auth_staff": {"staff_id", "email", "name", "active", "created_at", "last_login_at", "created_by"},
+    "auth_staff_invites": {"token_hash", "staff_id", "expires_at", "used_at", "created_at"},
 }
 
 
@@ -69,3 +71,27 @@ def test_challenge_purpose_is_constrained():
 
     with pytest.raises(Exception, match="check constraint"):
         _run(bad_purpose())
+
+
+def test_staff_purposes_are_allowed_and_staff_emails_unique():
+    async def run():
+        async with db.get_engine().begin() as conn:
+            for purpose in ("staff_login", "staff_register"):
+                await conn.execute(text(
+                    "INSERT INTO auth_challenges (subject, purpose, expires_at) VALUES ('STF-000001', :p, now())"), {"p": purpose})
+            await conn.execute(text("DELETE FROM auth_challenges WHERE subject = 'STF-000001'"))
+            staff_id = "STF-" + str(await conn.scalar(text("SELECT nextval('auth_staff_id_seq')"))).zfill(6)
+            await conn.execute(text("INSERT INTO auth_staff (staff_id, email, name) VALUES (:s, 'Kim@Atoloan.test', 'Kim')"),
+                               {"s": staff_id})
+        try:
+            async with db.get_engine().begin() as conn:
+                await conn.execute(text("INSERT INTO auth_staff (staff_id, email, name) VALUES ('STF-999999', 'kim@atoloan.test', 'K')"))
+            raise AssertionError("a second account for the same email (any case) was accepted")
+        except Exception as exc:
+            assert "auth_staff_email_lower" in str(exc)
+        finally:
+            async with db.get_engine().begin() as conn:
+                await conn.execute(text("DELETE FROM auth_staff WHERE staff_id = :s"), {"s": staff_id})
+
+    _run(run_migrations.run())
+    _run(run())

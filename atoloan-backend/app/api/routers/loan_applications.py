@@ -1,19 +1,20 @@
 """
 Read-only loan application listings for dealer-hub-backend: a dealer's own
-applications, and the all-dealers view for atoloan admins. The dealer comes from
-their own token (X-Dealer-Access-Token), never from the caller's say-so.
+applications, and the all-dealers view for Atoloan staff. The dealer comes from
+their own token (X-Dealer-Access-Token), never from the caller's say-so; staff from
+theirs (X-Staff-Access-Token, auth plan step 5c).
 """
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.dependencies import get_conn
-from app.core.security import acting_dealer, own_dealer_id, require_service
+from app.core.security import acting_staff, own_dealer_id, require_service
 from app.models.loan_application_table import loan_applications_table as la
 
 router = APIRouter(tags=["loan-applications"], dependencies=[Depends(require_service("loanapplications:read"))])
 
-_ADMIN = [Depends(acting_dealer("admin"))]
+_ADMIN = [Depends(acting_staff)]
 
 # What a reviewer needs — never the raw 700Credit payload, upload token hash or client IP.
 _COLUMNS = [

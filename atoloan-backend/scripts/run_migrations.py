@@ -173,8 +173,8 @@ _CREATE_STATEMENTS = [
     """,
 ]
 
-# atoloans-auth's tables (auth plan step 5b): the dealer passkey second factor and dealer
-# password reset. atoloans-auth reads and writes them; their schema lives here with the
+# atoloans-auth's tables: the dealer passkey second factor and dealer password reset (auth
+# plan step 5b), and Atoloan staff accounts with their invites (step 5c). atoloans-auth reads and writes them; their schema lives here with the
 # rest of the shared database's. `subject` is the token subject (a dealer user, USR-…).
 _AUTH_STATEMENTS = [
     """
@@ -229,6 +229,48 @@ _AUTH_STATEMENTS = [
     )
     """,
     "CREATE INDEX IF NOT EXISTS ix_auth_password_resets_email ON auth_password_resets (email, created_at)",
+    # Atoloan staff (auth plan step 5c): their own accounts, signing in with a passkey only.
+    # staff_id "STF-######" from the sequence; their passkeys are auth_passkeys rows with that subject.
+    "CREATE SEQUENCE IF NOT EXISTS auth_staff_id_seq",
+    """
+    CREATE TABLE IF NOT EXISTS auth_staff (
+        staff_id      TEXT PRIMARY KEY,
+        email         TEXT NOT NULL,
+        name          TEXT NOT NULL,
+        active        BOOLEAN NOT NULL DEFAULT true,
+        created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_login_at TIMESTAMPTZ,
+        created_by    TEXT
+    )
+    """,
+    "CREATE UNIQUE INDEX IF NOT EXISTS auth_staff_email_lower ON auth_staff (lower(email))",
+    # Emailed links to register a staff member's passkey: only the token's hash; single use
+    """
+    CREATE TABLE IF NOT EXISTS auth_staff_invites (
+        token_hash BYTEA PRIMARY KEY,
+        staff_id   TEXT NOT NULL REFERENCES auth_staff (staff_id) ON DELETE CASCADE,
+        expires_at TIMESTAMPTZ NOT NULL,
+        used_at    TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    """,
+    # Staff ceremonies join the purposes. Re-created only while it lacks them, so a rerun
+    # takes no lock on a table already migrated.
+    """
+    DO $$
+    BEGIN
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conname = 'auth_challenges_purpose_check'
+              AND conrelid = 'auth_challenges'::regclass
+              AND pg_get_constraintdef(oid) LIKE '%staff_register%'
+        ) THEN
+            ALTER TABLE auth_challenges DROP CONSTRAINT IF EXISTS auth_challenges_purpose_check;
+            ALTER TABLE auth_challenges ADD CONSTRAINT auth_challenges_purpose_check CHECK (
+                purpose IN ('passkey_register', 'passkey_login', 'enroll_code', 'staff_login', 'staff_register'));
+        END IF;
+    END $$
+    """,
 ]
 
 # Additive ALTER TABLE statements — add a line here whenever a column is

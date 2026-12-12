@@ -15,7 +15,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.dependencies import get_conn
-from app.core.security import acting_dealer, require_service
+from app.core.security import acting_staff, require_service
 from app.models.loan_application_table import loan_applications_table as la
 from app.models.user_table import user_table as users
 from app.services.customer_accounts import ProfileUpdate, close_account, list_customer_applications, update_profile
@@ -23,7 +23,7 @@ from app.services.customer_accounts import ProfileUpdate, close_account, list_cu
 router = APIRouter(
     prefix="/customers",
     tags=["customers-admin"],
-    dependencies=[Depends(require_service("customers:admin")), Depends(acting_dealer("admin"))],
+    dependencies=[Depends(require_service("customers:admin")), Depends(acting_staff)],
 )
 
 _APPLICATIONS = select(func.count()).where(la.c.customer_email == users.c.email).scalar_subquery().label("applications")
