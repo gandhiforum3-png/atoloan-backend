@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.main import app
-from tests.tokens import as_dealer_hub, dealer_token, service_token
+from tests.tokens import as_dealer_hub, as_staff, dealer_token, service_token, staff_token
 
 
 @pytest.fixture
@@ -67,13 +67,37 @@ def test_the_dealer_token_is_required_and_checked(client):
     assert _upload(client, _h(service, service_token("ratesheets:upload", aud="atoloans-dealer-api"))).status_code == 401
 
 
-def test_admin_only_routes_need_an_admin_dealer(client):
-    for method, path, scope in [("get", "/credit-unions/1/ratesheet", "creditunions:read"),
-                                ("delete", "/credit-unions/1", "creditunions:write"),
-                                ("get", "/customers", "customers:admin"),
-                                ("get", "/loan-applications", "loanapplications:read"),
-                                ("get", "/loan-applications/summary", "loanapplications:read")]:
-        assert getattr(client, method)(path, headers=as_dealer_hub(scope)).status_code == 403, path
+STAFF_ONLY = [("get", "/credit-unions/1/ratesheet", "creditunions:read"),
+              ("delete", "/credit-unions/1", "creditunions:write"),
+              ("post", "/credit-unions/1/approval", "creditunions:write"),
+              ("get", "/customers", "customers:admin"),
+              ("get", "/loan-applications", "loanapplications:read"),
+              ("get", "/loan-applications/summary", "loanapplications:read")]
+
+
+@pytest.mark.parametrize("method,path,scope", STAFF_ONLY)
+def test_staff_only_routes_refuse_every_dealer(client, method, path, scope):
+    # Auth plan step 5c: the old admin dealer role grants nothing; a dealer's token never
+    # stands in for a staff member's
+    for headers in (as_dealer_hub(scope), as_dealer_hub(scope, roles=("dealer", "admin")),
+                    {"Authorization": f"Bearer {service_token(scope)}", "X-Staff-Access-Token": dealer_token(aud="atoloans-admin-api")},
+                    {"Authorization": f"Bearer {service_token(scope)}"}):
+        assert getattr(client, method)(path, headers=headers).status_code == 401, path
+
+
+@pytest.mark.parametrize("token", [staff_token(aud="atoloans-dealer-api"), staff_token(roles=()), staff_token(typ="dealer"), "garbage"])
+def test_staff_token_is_checked(client, token):
+    headers = {"Authorization": f"Bearer {service_token('customers:admin')}", "X-Staff-Access-Token": token}
+    assert client.get("/customers", headers=headers).status_code == 401
+
+
+def test_staff_may_list_credit_unions_but_not_upload_rate_sheets(client):
+    # Past the auth checks either way (what follows needs a database these tests may not have)
+    lenient = TestClient(app, raise_server_exceptions=False)
+    assert lenient.get("/credit-unions", headers=as_staff("creditunions:read")).status_code not in (401, 403)
+    assert lenient.get("/credit-unions", headers=as_dealer_hub("creditunions:read")).status_code not in (401, 403)
+    assert _upload(client, as_staff("ratesheets:upload")).status_code == 401  # a dealer's action
+    assert client.get("/dealers/DLR-000004/loan-applications", headers=as_staff("loanapplications:read")).status_code == 401
 
 
 def test_a_dealer_only_sees_their_own_applications(client):

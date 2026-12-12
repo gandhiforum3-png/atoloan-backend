@@ -13,11 +13,11 @@ import app.db as db
 from app.main import app
 from app.models.loan_application_table import loan_applications_table as la
 from tests.integration.conftest import drop_users, ensure_users
-from tests.tokens import as_dealer_hub
+from tests.tokens import as_dealer_hub, as_staff
 
 DEALER = f"T-{uuid.uuid4().hex[:8]}"
 HEADERS = as_dealer_hub("loanapplications:read", dealer_id=DEALER)  # the dealer themselves
-ADMIN = as_dealer_hub("loanapplications:read", dealer_id="DLR-ADMIN", admin=True)
+ADMIN = as_staff("loanapplications:read")  # an Atoloan staff member (auth plan step 5c)
 
 
 def _db_available() -> bool:
@@ -75,11 +75,14 @@ def test_requires_service_token(client):
 
 def test_a_dealer_cant_list_another_dealers_applications(client):
     assert client.get(f"/dealers/{DEALER}x/loan-applications", headers=HEADERS).status_code == 403
-    assert client.get(f"/loan-applications?dealer_id={DEALER}x", headers=HEADERS).status_code == 403  # admin view
+    assert client.get(f"/loan-applications?dealer_id={DEALER}x", headers=HEADERS).status_code == 401  # staff only
 
 
-def test_an_admin_may_list_any_dealer(client):
-    assert client.get(f"/dealers/{DEALER}x/loan-applications", headers=ADMIN).json()["total"] == 1
+def test_staff_see_other_dealers_only_through_the_all_dealers_view(client):
+    assert client.get(f"/dealers/{DEALER}x/loan-applications", headers=ADMIN).status_code == 401
+    assert client.get(f"/loan-applications?dealer_id={DEALER}x", headers=ADMIN).json()["total"] == 1
+    old_admin = as_dealer_hub("loanapplications:read", dealer_id="DLR-ADMIN", roles=("dealer", "admin"))
+    assert client.get(f"/dealers/{DEALER}x/loan-applications", headers=old_admin).status_code == 403
 
 
 def test_dealer_sees_only_their_applications(client):

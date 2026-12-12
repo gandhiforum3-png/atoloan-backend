@@ -11,14 +11,14 @@ from sqlalchemy import text
 import app.db as db
 from app.main import app
 from tests.integration.conftest import db_available, sign_out
-from tests.tokens import as_dealer_hub
+from tests.tokens import as_dealer_hub, as_staff
 
 pytestmark = [
     pytest.mark.skipif(not db_available(), reason="local Postgres not reachable"),
     pytest.mark.anonymous_customer,
 ]
 
-ADMIN = as_dealer_hub("customers:admin", dealer_id="DLR-ADMIN", admin=True)
+ADMIN = as_staff("customers:admin")  # an Atoloan staff member (auth plan step 5c)
 
 
 def _id(client, email):
@@ -55,9 +55,10 @@ def test_requires_service_token(client):
     assert client.post("/customers/1/status", json={"status": "disabled"}).status_code == 401
 
 
-def test_requires_an_admin_dealer(client):
-    not_admin = as_dealer_hub("customers:admin", dealer_id="DLR-000004")
-    assert client.get("/customers", headers=not_admin).status_code == 403
+def test_requires_a_staff_member(client):
+    for roles in (("dealer",), ("dealer", "admin")):
+        dealer = as_dealer_hub("customers:admin", dealer_id="DLR-000004", roles=roles)
+        assert client.get("/customers", headers=dealer).status_code == 401
 
 
 def test_search_and_pagination(client, prefix, sign_in):

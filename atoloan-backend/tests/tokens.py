@@ -5,7 +5,9 @@ verified against a fake issuer's JWKS.
 
 - service_token(): what a service gets with client credentials (no typ, sub == client_id)
 - dealer_token(): a dealer's own access token (audience atoloans-dealer-api)
+- staff_token(): an Atoloan staff member's own token (audience atoloans-admin-api, step 5c)
 - as_dealer_hub(): the headers dealer-hub sends when acting for a dealer
+- as_staff(): the headers dealer-hub sends when acting for a staff member (its /admin routes)
 """
 import json
 import time
@@ -40,7 +42,15 @@ def dealer_token(dealer_id: str = "DLR-000004", roles=("dealer",), aud: str = "a
                   "roles": list(roles), "scp": ["openid", "email"], "email": "dealer@example.com", **overrides})
 
 
-def as_dealer_hub(*scopes: str, dealer_id: str = "DLR-000004", admin: bool = False) -> dict[str, str]:
-    roles = ("dealer", "admin") if admin else ("dealer",)
+def staff_token(staff_id: str = "STF-000001", roles=("staff",), aud: str = "atoloans-admin-api", typ="staff", **overrides) -> str:
+    return _sign({"aud": [aud], "sub": staff_id, "client_id": "staff-web", "typ": typ, "roles": list(roles),
+                  "scp": ["openid", "email"], "email": "staff@atoloan.test", **overrides})
+
+
+def as_dealer_hub(*scopes: str, dealer_id: str = "DLR-000004", roles=("dealer",)) -> dict[str, str]:
     return {"Authorization": f"Bearer {service_token(*scopes)}",
             "X-Dealer-Access-Token": dealer_token(dealer_id, roles=roles)}
+
+
+def as_staff(*scopes: str, staff_id: str = "STF-000001") -> dict[str, str]:
+    return {"Authorization": f"Bearer {service_token(*scopes)}", "X-Staff-Access-Token": staff_token(staff_id)}
