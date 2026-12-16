@@ -229,7 +229,7 @@ _AUTH_STATEMENTS = [
     )
     """,
     "CREATE INDEX IF NOT EXISTS ix_auth_password_resets_email ON auth_password_resets (email, created_at)",
-    # Atoloan staff (auth plan step 5c): their own accounts, signing in with a passkey only.
+    # Atoloan staff (auth plan step 5c): their own accounts, signing in with a password, then a passkey.
     # staff_id "STF-######" from the sequence; their passkeys are auth_passkeys rows with that subject.
     "CREATE SEQUENCE IF NOT EXISTS auth_staff_id_seq",
     """
@@ -254,6 +254,19 @@ _AUTH_STATEMENTS = [
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
     """,
+    # Staff sign in with a password too, then their passkey: a bcrypt hash, NULL until their
+    # invite sets it (and again after a reset). Wrong passwords are kept for the throttle
+    # (5 per email and address, 50 per email, in 15 minutes), shared by every replica.
+    "ALTER TABLE auth_staff ADD COLUMN IF NOT EXISTS password_hash TEXT",
+    """
+    CREATE TABLE IF NOT EXISTS auth_staff_login_failures (
+        id        BIGSERIAL PRIMARY KEY,
+        email     TEXT NOT NULL,
+        ip        TEXT NOT NULL,
+        failed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS ix_auth_staff_login_failures_email ON auth_staff_login_failures (email, failed_at)",
     # Staff ceremonies join the purposes. Re-created only while it lacks them, so a rerun
     # takes no lock on a table already migrated.
     """

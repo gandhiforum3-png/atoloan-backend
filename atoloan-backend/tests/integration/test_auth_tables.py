@@ -39,7 +39,8 @@ EXPECTED = {
     "auth_challenges": {"id", "subject", "purpose", "challenge", "code_hash", "attempts", "login_challenge",
                         "expires_at", "created_at"},
     "auth_password_resets": {"token_hash", "subject", "email", "expires_at", "used_at", "requested_ip", "created_at"},
-    "auth_staff": {"staff_id", "email", "name", "active", "created_at", "last_login_at", "created_by"},
+    "auth_staff": {"staff_id", "email", "name", "active", "created_at", "last_login_at", "created_by", "password_hash"},
+    "auth_staff_login_failures": {"id", "email", "ip", "failed_at"},
     "auth_staff_invites": {"token_hash", "staff_id", "expires_at", "used_at", "created_at"},
 }
 
